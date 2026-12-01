@@ -58,6 +58,12 @@ pub enum Screen {
     NameEntry,
     HighScores,
     NetJoinInput,
+    /// The popup over the menu that asks for a name before hosting or joining.
+    NetName {
+        host: bool,
+        /// Enter was pressed with no name; the popup says a name is needed.
+        refused: bool,
+    },
     /// In a room, between rounds (or still connecting).
     NetLobby {
         renaming: bool,

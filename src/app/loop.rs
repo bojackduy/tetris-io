@@ -15,7 +15,8 @@ use crate::adapters::render::{
 };
 use crate::adapters::screens::{
     LobbyPlayer, LobbyView, SaveView, ScoreRow, ScreenAnim, SettingRow, render_high_scores,
-    render_join, render_lobby, render_save_score, render_settings, render_version_gap,
+    render_join, render_lobby, render_name_popup, render_save_score, render_settings,
+    render_version_gap,
 };
 use crate::domain::command::Command;
 use crate::domain::events::Event as GameEvent;
@@ -40,8 +41,8 @@ use crate::app::config::AppConfig;
 use crate::app::storage::{HighScore, Storage};
 use crate::app::versus::{NetGame, NetRoom, RoomEvent};
 use crate::application::flow::{
-    GAME_OVER_ITEMS, GameMode, NET_OVER_ITEMS, PAUSE_ITEMS, SETTINGS_ITEMS, Screen, SettingItem,
-    clamp_u64, menu_items,
+    GAME_OVER_ITEMS, GameMode, MENU_HOST, MENU_JOIN, NET_OVER_ITEMS, PAUSE_ITEMS, SETTINGS_ITEMS,
+    Screen, SettingItem, clamp_u64, menu_items,
 };
 use crate::application::gameplay::{SinglePlayerStep, advance_single_player, frame_dt_ms};
 use crate::application::model::AppState;
@@ -424,25 +425,18 @@ pub fn run() -> io::Result<()> {
                                 *screen = Screen::Playing;
                                 audio.play(SoundCue::Start, config.sound_volume);
                             }
-                            MenuIntent::Host => {
-                                *join_error = None;
-                                match NetRoom::host(player_name) {
-                                    Ok(room) => {
-                                        *net = Some(room);
-                                        *screen = Screen::NetLobby { renaming: false };
-                                    }
-                                    Err(err) => {
-                                        *net = None;
-                                        *join_error = Some(format!("Host error: {err}"));
-                                        *screen = Screen::NetJoinInput;
-                                    }
-                                }
-                            }
-                            MenuIntent::Join => {
+                            MenuIntent::Host | MenuIntent::Join => {
+                                // A room needs a name the player chose: the one saved
+                                // last time, or one typed now.
                                 *net = None;
-                                join_input.clear();
-                                *join_error = None;
-                                *screen = Screen::NetJoinInput;
+                                name_input.clear();
+                                if let Ok(Some(saved)) = storage.load_player_name() {
+                                    name_input.push_str(&clean_name(&saved));
+                                }
+                                *screen = Screen::NetName {
+                                    host: matches!(intent, MenuIntent::Host),
+                                    refused: false,
+                                };
                             }
                             MenuIntent::Scores => {
                                 *high_scores = storage.fetch_high_scores(10).unwrap_or_default();
@@ -553,6 +547,56 @@ pub fn run() -> io::Result<()> {
                         && reduce_simple_back_input(to_ui_key(key.code))
                     {
                         *screen = Screen::Menu { selected: 0 };
+                    }
+                }
+                Screen::NetName { host, refused } => {
+                    let CrosstermEvent::Key(key) = ev else {
+                        continue;
+                    };
+                    if !matches!(key.kind, KeyEventKind::Press) {
+                        continue;
+                    }
+                    match key.code {
+                        KeyCode::Enter => {
+                            let name = clean_name(name_input);
+                            if name.is_empty() {
+                                *refused = true;
+                                continue;
+                            }
+                            let _ = storage.save_player_name(&name);
+                            *player_name = name;
+                            *join_error = None;
+                            if *host {
+                                match NetRoom::host(player_name) {
+                                    Ok(room) => {
+                                        *net = Some(room);
+                                        *screen = Screen::NetLobby { renaming: false };
+                                    }
+                                    Err(err) => {
+                                        *net = None;
+                                        *join_error = Some(format!("Host error: {err}"));
+                                        *screen = Screen::NetJoinInput;
+                                    }
+                                }
+                            } else {
+                                join_input.clear();
+                                *screen = Screen::NetJoinInput;
+                            }
+                        }
+                        KeyCode::Esc => {
+                            let selected = if *host { MENU_HOST } else { MENU_JOIN };
+                            *screen = Screen::Menu { selected };
+                        }
+                        KeyCode::Backspace => {
+                            name_input.pop();
+                        }
+                        KeyCode::Char(c)
+                            if !c.is_control() && name_input.chars().count() < NAME_MAX_CHARS =>
+                        {
+                            name_input.push(c);
+                            *refused = false;
+                        }
+                        _ => {}
                     }
                 }
                 Screen::NetJoinInput => {
@@ -887,8 +931,18 @@ pub fn run() -> io::Result<()> {
             let resumed = matches!(app.screen, Screen::Playing)
                 && matches!(last_screen, Screen::Paused { .. });
             transition = None;
+            // The name popup sits over the menu: neither crumbles into the other.
+            let popup = matches!(
+                (last_screen, app.screen),
+                (Screen::Menu { .. }, Screen::NetName { .. })
+                    | (Screen::NetName { .. }, Screen::Menu { .. })
+            );
+            if popup {
+                screen_opened = now - Duration::from_secs(10);
+            }
             if level == FxLevel::Full
                 && !resumed
+                && !popup
                 && let Some(mut old) = last_frame.take()
             {
                 if matches!(last_screen, Screen::Menu { .. }) {
@@ -996,6 +1050,16 @@ pub fn run() -> io::Result<()> {
                         })
                         .collect();
                     render_high_scores(f, &rows, anim);
+                }
+                Screen::NetName { host, refused } => {
+                    let items = menu_items(
+                        app.blitz_duration_secs,
+                        app.forty_lines_target,
+                        app.cheese_target,
+                    );
+                    let selected = if host { MENU_HOST } else { MENU_JOIN };
+                    render_menu(f, &items, selected, MenuAnim::still(selected));
+                    render_name_popup(f, &app.name_input, host, refused, anim);
                 }
                 Screen::NetJoinInput => {
                     render_join(f, &app.join_input, app.join_error.as_deref(), anim);

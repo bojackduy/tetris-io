@@ -25,6 +25,8 @@ const WARN: Rgb = (255, 120, 90);
 const GOLD: Rgb = (240, 185, 45);
 const SILVER: Rgb = (190, 196, 210);
 const BRONZE: Rgb = (205, 130, 80);
+/// Room for a 15-character name and the cursor.
+const NAME_FIELD: u16 = 20;
 
 /// Clocks a page animates from, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -995,6 +997,69 @@ pub fn render_save_score(frame: &mut Frame, view: &SaveView, anim: ScreenAnim) {
 }
 
 // ------------------------------------------------------------------ overlays
+
+/// Over the menu, before a room: the name other players will see. There is no
+/// default; Enter does nothing until a name is typed.
+pub fn render_name_popup(
+    frame: &mut Frame,
+    name: &str,
+    host: bool,
+    refused: bool,
+    anim: ScreenAnim,
+) {
+    let color = if host { ACCENT_HOST } else { ACCENT_JOIN };
+    let area = frame.area();
+    let width = 46.min(area.width.saturating_sub(2));
+    let height = 9.min(area.height);
+    let rect = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    let title = if host {
+        "HOST ROOM · YOUR NAME"
+    } else {
+        "JOIN ROOM · YOUR NAME"
+    };
+    let inner = overlay_panel(frame, rect, title, color);
+    if inner.height < 6 {
+        return;
+    }
+    let buf = frame.buffer_mut();
+    let (x, y) = (i32::from(inner.x), i32::from(inner.y));
+    text(
+        buf,
+        inner,
+        x,
+        y + 1,
+        "Other players see this name in the room",
+        SOFT,
+        false,
+    );
+    text(
+        buf,
+        inner,
+        x,
+        y + 2,
+        "and on the results table.",
+        SOFT,
+        false,
+    );
+    let w = inner.width.saturating_sub(1).min(NAME_FIELD);
+    field(
+        buf,
+        Rect::new(inner.x, inner.y + 4, w, 1),
+        name,
+        anim.blink(1.0),
+    );
+    let (hint, tone) = if refused {
+        ("⚠ Type a name first", WARN)
+    } else {
+        ("⏎ continue  Esc back", DIM)
+    };
+    text(buf, inner, x, y + 6, hint, tone, refused);
+}
 
 /// Over the join page: the room runs another tetris-io version, and how to fix it.
 pub fn render_version_gap(frame: &mut Frame, host_newer: bool, host_app: Option<&str>) {

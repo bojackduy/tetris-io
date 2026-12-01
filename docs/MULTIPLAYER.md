@@ -16,6 +16,8 @@ shows could be checked.
      tunnel, e.g. the URL printed by `ngrok http 7878` or
      `cloudflared tunnel --url http://localhost:7878`;
    - `ws://` / `wss://` URLs and a bare tunnel hostname (`abc.ngrok-free.app`) also work.
+   Hosting and joining both ask for your name first. There is no default name: the
+   field starts with the one you used last time, and `Enter` waits until it is not empty.
 3. **Lobby:** `N` renames you (kept for next time), the host presses `Enter` to start a
    round, `Esc` leaves. The host leaving closes the room.
 4. **Round:** last player standing wins. `Esc` leaves the room; a live round cannot be
