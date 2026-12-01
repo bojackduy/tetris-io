@@ -22,19 +22,22 @@ import time
 import tty
 
 TAPS = 30
+RESULTS = os.path.join(os.path.expanduser("~"), ".config", "tetris-io")
 KEY = re.compile(rb"\x1b\[(?:1;\d+(?::(\d))?)?C")  # Right arrow, Kitty keyboard protocol
 
 PAGE = """<!doctype html><meta charset="utf-8"><title>key test</title>
 <style>body{background:#0e0e12;color:#bebeca;font:20px/1.6 ui-monospace,Menlo,monospace;padding:12vh 8vw}
 b{color:#fff}#n{font-size:96px;color:#3caff0;font-weight:800}</style>
-<p>Click this page once, then tap <b>→ (Right arrow)</b> the way you tap when you play.</p>
+<p>Click this page once, then tap <b>→ (Right arrow)</b> the way you tap when you play. Short taps only.</p>
 <p id="what">Round 1 of 2</p><div id="n">0 / __TAPS__</div>
 <script>
 const TAPS = __TAPS__, rounds = [[], []]; let round = 0, down = null;
 addEventListener("keydown", e => { if (e.key === "ArrowRight") { e.preventDefault(); if (!e.repeat && down === null) down = e.timeStamp; } });
 addEventListener("keyup", e => {
   if (e.key !== "ArrowRight" || down === null || round > 1) return;
-  rounds[round].push(e.timeStamp - down); down = null;
+  const held = e.timeStamp - down; down = null;
+  if (held > 300) return;                       // a hold, not a tap
+  rounds[round].push(held);
   document.getElementById("n").textContent = rounds[round].length + " / " + TAPS;
   if (rounds[round].length < TAPS) return;
   round++;
@@ -45,44 +48,68 @@ addEventListener("keyup", e => {
 </script>""".replace("__TAPS__", str(TAPS))
 
 
-def terminal_round(label):
-    """Collects TAPS hold durations (ms) of the Right arrow. None if Esc is pressed."""
+class NoReleases(Exception):
+    """Keys were pressed but the terminal never reported one being released."""
+
+
+def terminal_round(label, log):
+    """Collects TAPS tap durations (ms) of the Right arrow. None if cancelled."""
     sys.stdout.write(f"\r\n{label}: tap → (Right arrow) {TAPS} times, the way you tap when you play.\r\n")
+    sys.stdout.write("  Short taps only: this measures how long a tap lasts. Esc cancels.\r\n")
     sys.stdout.flush()
     fd = sys.stdin.fileno()
-    holds, down, buffer = [], None, b""
+    holds, down, buffer, presses = [], None, b"", 0
+
+    def status(note=""):
+        sys.stdout.write(f"\r  {len(holds):>2} / {TAPS}   {note:<44}")
+        sys.stdout.flush()
+
+    status()
     while len(holds) < TAPS:
         if not select.select([fd], [], [], 0.5)[0]:
             continue
         now = time.monotonic()
-        buffer += os.read(fd, 4096)
-        if buffer in (b"\x1b", b"\x03") or b"\x1b[27u" in buffer or b"\x1b[27;" in buffer:
+        data = os.read(fd, 4096)
+        log.write(f"{now:.4f} {data!r}\n")
+        buffer += data
+        # A lone ESC may be the first byte of a longer sequence: give the rest a moment.
+        if buffer == b"\x1b" and select.select([fd], [], [], 0.05)[0]:
+            continue
+        if buffer in (b"\x1b", b"\x03") or re.search(rb"\x1b\[(27|99;5)[;u]", buffer):
+            if presses and not holds and down is not None:
+                raise NoReleases
             return None
         for match in KEY.finditer(buffer):
             kind = match.group(1) or b"1"
             if kind == b"1" and down is None:
-                down = now
+                down, presses = now, presses + 1
+                status("key down ...")
             elif kind == b"3" and down is not None:
-                holds.append((now - down) * 1000)
-                down = None
-                sys.stdout.write(f"\r  {len(holds):>2} / {TAPS}")
-                sys.stdout.flush()
+                held, down = (now - down) * 1000, None
+                if held > 300:
+                    status(f"{held:.0f} ms is a hold, not counted: tap it")
+                else:
+                    holds.append(held)
+                    status(f"last tap {held:.0f} ms")
         # Keep only an unfinished escape sequence for the next read.
         cut = buffer.rfind(b"\x1b")
-        buffer = buffer[cut:] if cut >= 0 and not KEY.fullmatch(buffer[cut:]) and len(buffer) - cut < 12 else b""
+        tail = buffer[cut:] if cut >= 0 else b""
+        buffer = tail if tail and not KEY.fullmatch(tail) and not tail.endswith((b"u", b"~")) and len(tail) < 12 else b""
     return holds
 
 
 def terminal_part():
     fd = sys.stdin.fileno()
     saved = termios.tcgetattr(fd)
+    os.makedirs(RESULTS, exist_ok=True)
     try:
         tty.setraw(fd)
         # The same keyboard mode the game asks for: press, repeat and release events.
         sys.stdout.write("\x1b[>15u")
         sys.stdout.flush()
-        first = terminal_round("Terminal, round 1 of 2")
-        second = terminal_round("Terminal, round 2 of 2") if first else None
+        with open(os.path.join(RESULTS, "keytest-keys.log"), "w") as log:
+            first = terminal_round("Terminal, round 1 of 2", log)
+            second = terminal_round("Terminal, round 2 of 2", log) if first else None
         return first, second
     finally:
         sys.stdout.write("\x1b[<u\r\n")
@@ -130,9 +157,13 @@ def summary(name, holds):
 def main():
     if not sys.stdin.isatty():
         sys.exit("Run this in a terminal.")
-    first, second = terminal_part()
+    print("Four rounds of 30 taps: two here, then two in your browser. About a minute.")
+    try:
+        first, second = terminal_part()
+    except NoReleases:
+        sys.exit("This terminal reported the key going down but never coming up. The game shows\nLEGACY INPUT in such a terminal and cannot tell a tap from a hold.")
     if not first or not second:
-        sys.exit("Cancelled, or this terminal sent no key-release events (the game would say LEGACY INPUT).")
+        sys.exit("Cancelled.")
     rounds = browser_part()
     if not rounds:
         sys.exit("No result came back from the browser.")
@@ -159,9 +190,7 @@ def main():
     else:
         print("=> The terminal delivers presses and releases as evenly as the browser does.")
         print("   A hold is seen at its true length; what remains is how late the picture is drawn.")
-    folder = os.path.join(os.path.expanduser("~"), ".config", "tetris-io")
-    os.makedirs(folder, exist_ok=True)
-    out = os.path.join(folder, "keytest-result.json")
+    out = os.path.join(RESULTS, "keytest-result.json")
     with open(out, "w") as file:
         json.dump({"terminal": [first, second], "browser": rounds, "gap_ms": gap, "noise_ms": noise}, file)
     print(f"\nSaved to {out}")
