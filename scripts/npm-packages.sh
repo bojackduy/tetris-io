@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Builds the npm packages from the release archives: one package per platform
-# holding the binary, and the main package whose launcher runs the right one.
+# Builds the npm package from the release archives: one package that holds the
+# binary of every platform under bin/<platform>-<cpu>/, and a launcher that
+# runs the right one. (Until 0.3.6 each platform had a package of its own;
+# that was six publishes, and six e-mails, per release.)
 #
 # usage: scripts/npm-packages.sh <version> <archives dir> <output dir>
 set -euo pipefail
@@ -11,54 +13,29 @@ out=${3:?output directory}
 root=$(cd "$(dirname "$0")/.." && pwd)
 homepage=https://bojackduy.github.io/tetris-io/
 
-# package suffix, npm os, npm cpu, release archive
+# folder (Node's process.platform-process.arch), release archive
 platforms=(
-  "linux-x64    linux  x64   tetris-io-linux-x86_64.tar.gz"
-  "linux-arm64  linux  arm64 tetris-io-linux-aarch64.tar.gz"
-  "darwin-x64   darwin x64   tetris-io-osx-x86_64.tar.gz"
-  "darwin-arm64 darwin arm64 tetris-io-osx-aarch64.tar.gz"
-  "win32-x64    win32  x64   tetris-io-windows-x86_64.zip"
+  "linux-x64    tetris-io-linux-x86_64.tar.gz"
+  "linux-arm64  tetris-io-linux-aarch64.tar.gz"
+  "darwin-x64   tetris-io-osx-x86_64.tar.gz"
+  "darwin-arm64 tetris-io-osx-aarch64.tar.gz"
+  "win32-x64    tetris-io-windows-x86_64.zip"
 )
 
-dependencies=""
+rm -rf "$out/tetris-io"
 for row in "${platforms[@]}"; do
-  read -r suffix os cpu archive <<< "$row"
-  dir="$out/tetris-io-$suffix"
-  mkdir -p "$dir/bin"
+  read -r folder archive <<< "$row"
+  dir="$out/tetris-io/bin/$folder"
+  mkdir -p "$dir"
   if [[ $archive == *.zip ]]; then
-    unzip -qo "$dist/$archive" -d "$dir/bin"
-    binary=tetris-io.exe
+    unzip -qo "$dist/$archive" -d "$dir"
+    test -f "$dir/tetris-io.exe"
   else
-    tar -xzf "$dist/$archive" -C "$dir/bin"
-    binary=tetris-io
-    chmod +x "$dir/bin/$binary"
+    tar -xzf "$dist/$archive" -C "$dir"
+    chmod 755 "$dir/tetris-io"
   fi
-  # The archive carries a LICENSE beside the binary; in the package it sits at the top.
-  rm -f "$dir/bin/LICENSE"
-  cp "$root/LICENSE" "$dir/LICENSE"
-  # npm shows a package without a README as empty.
-  printf '# @bojackduy/tetris-io-%s\n\nThe %s %s binary of [tetris-io](%s), Tetris for the terminal.\nInstall the main package instead: `npm install -g @bojackduy/tetris-io`.\n' \
-    "$suffix" "$os" "$cpu" "$homepage" > "$dir/README.md"
-  cat > "$dir/package.json" << JSON
-{
-  "name": "@bojackduy/tetris-io-$suffix",
-  "version": "$version",
-  "description": "Platform binary for tetris-io, the terminal Tetris game. Install @bojackduy/tetris-io instead.",
-  "license": "AGPL-3.0-or-later",
-  "homepage": "$homepage",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/bojackduy/tetris-io.git"
-  },
-  "os": ["$os"],
-  "cpu": ["$cpu"],
-  "bin": {
-    "tetris-io": "bin/$binary"
-  }
-}
-JSON
-  dependencies+="${dependencies:+,
-}    \"@bojackduy/tetris-io-$suffix\": \"$version\""
+  # Each archive carries a LICENSE beside the binary; the package has one at the top.
+  rm -f "$dir/LICENSE"
 done
 
 mkdir -p "$out/tetris-io/bin"
@@ -86,9 +63,6 @@ cat > "$out/tetris-io/package.json" << JSON
     "url": "git+https://github.com/bojackduy/tetris-io.git"
   },
   "keywords": ["tetris", "terminal", "tui", "cli", "game", "jstris", "multiplayer", "terminal-game", "rust", "ratatui"],
-  "license": "AGPL-3.0-or-later",
-  "optionalDependencies": {
-$dependencies
-  }
+  "license": "AGPL-3.0-or-later"
 }
 JSON

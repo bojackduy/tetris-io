@@ -183,7 +183,7 @@ jobs:
     if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.github-release.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # npm trusted publishing (OIDC): no token secret. Each package has this
+    # npm trusted publishing (OIDC): no token secret. The package has this
     # repository and `release.yml` registered as a trusted publisher on npmjs.com.
     permissions:
       contents: read
@@ -207,16 +207,13 @@ jobs:
 
       - run: scripts/npm-packages.sh "${VERSION}" dist npm-packages
 
-      # Platform packages first: the main package depends on them.
       - name: Publish to npm
         run: |
           set -euo pipefail
-          for pkg in tetris-io-linux-x64 tetris-io-linux-arm64 tetris-io-darwin-x64 tetris-io-darwin-arm64 tetris-io-win32-x64 tetris-io; do
-            if [[ "${PUBLISH}" != "true" ]]; then
-              npm pack --dry-run "./npm-packages/${pkg}"
-            elif npm view "@bojackduy/${pkg}@${VERSION}" version > /dev/null 2>&1; then
-              echo "@bojackduy/${pkg}@${VERSION} is already published; skipping"
-            else
-              npm publish --access public "./npm-packages/${pkg}"
-            fi
-          done
+          if [[ "${PUBLISH}" != "true" ]]; then
+            npm pack --dry-run ./npm-packages/tetris-io
+          elif npm view "@bojackduy/tetris-io@${VERSION}" version > /dev/null 2>&1; then
+            echo "@bojackduy/tetris-io@${VERSION} is already published; skipping"
+          else
+            npm publish --access public ./npm-packages/tetris-io
+          fi
