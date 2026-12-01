@@ -1,6 +1,23 @@
-# Tetris (Rust + Ratatui)
+# tetris-io
 
-A terminal-based Tetris game written in Rust using the [Ratatui](https://ratatui.rs/) library.
+Tetris in your terminal, tuned to feel like Jstris: accurate handling, four solo modes, and
+multiplayer rooms for up to 12 players. Written in Rust with [Ratatui](https://ratatui.rs/).
+
+**[bojackduy.github.io/tetris-io](https://bojackduy.github.io/tetris-io/)**
+
+## Install
+
+```bash
+npx @bojackduy/tetris-io                 # try it without installing
+npm install -g @bojackduy/tetris-io      # or install it, then run: tetris-io
+cargo install tetris-io                  # or build it with Rust
+```
+
+Or download a binary for macOS, Linux or Windows from the
+[releases page](https://github.com/bojackduy/tetris-io/releases/latest).
+
+It plays best in a terminal that reports key releases: Ghostty, kitty, or WezTerm with the
+kitty keyboard protocol on. Other terminals fall back to the system key repeat.
 
 ## Overview
 
