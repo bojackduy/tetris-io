@@ -12,6 +12,8 @@ const SPAWN_X: i32 = 3;
 // Verified in Jstris getBlockSets(): I cells sit on row VISIBLE_START_Y (y=1),
 // while O/T/S/Z/J/L straddle DEADLINE_Y (y=0) and VISIBLE_START_Y (y=1).
 pub const SPAWN_Y: i32 = DEADLINE_Y;
+const SOLID_INTERVAL_MS: u64 = 3000;
+const SOLID_ROWS_MAX: u32 = 20;
 
 #[derive(Debug)]
 pub struct GameState {
@@ -47,6 +49,12 @@ pub struct GameState {
     pub level: u32,
     pub garbage_rows: [bool; BOARD_HEIGHT],
     pub garbage_remaining: u32,
+    /// Jstris `gDelay`: how long an attack waits before it can enter the field.
+    pub garbage_delay_ms: u64,
+    /// Solid rows waiting for the next lock (Jstris `solidToAdd`).
+    pub solid_to_add: u32,
+    /// Milliseconds since solid garbage started rising, and rows raised so far.
+    pub solid_clock: Option<(u64, u32)>,
 }
 
 impl GameState {
@@ -91,6 +99,9 @@ impl GameState {
             level: 1,
             garbage_rows: [false; BOARD_HEIGHT],
             garbage_remaining: 0,
+            garbage_delay_ms: 0,
+            solid_to_add: 0,
+            solid_clock: None,
         }
     }
 
@@ -195,23 +206,43 @@ impl GameState {
             return;
         }
         let hole = self.garbage_rng.gen_range(0..BOARD_WIDTH);
-        self.garbage_queue.push(GarbageChunk { lines, hole });
+        self.garbage_queue.push(GarbageChunk {
+            lines,
+            hole,
+            age_ms: 0,
+        });
     }
 
     pub fn cancel_garbage(&mut self, lines: u32) -> u32 {
         self.garbage_queue.cancel_lines(lines)
     }
 
-    pub fn apply_pending_garbage(&mut self) -> bool {
-        let chunks = self.garbage_queue.drain_all();
-        let mut top_out = false;
-        for chunk in chunks {
-            let holes = vec![chunk.hole; chunk.lines as usize];
-            if self.board.insert_garbage(chunk.lines, &holes) {
-                top_out = true;
-            }
+    /// Moves queued attacks that have waited out the delay into the field. Rows
+    /// pushed off the top are lost; the game only ends when the next piece
+    /// cannot spawn, as in Jstris.
+    pub fn apply_ready_garbage(&mut self) {
+        for chunk in self.garbage_queue.take_ready(self.garbage_delay_ms) {
+            let holes = vec![chunk.hole; chunk.lines.min(BOARD_HEIGHT as u32) as usize];
+            self.board.insert_garbage(chunk.lines, &holes);
         }
-        top_out
+    }
+
+    /// Jstris `solidStartRaising` with the default profile `[0, 3]`: one solid
+    /// row at once, then one every 3 s, 20 in total.
+    pub fn start_solid_garbage(&mut self) {
+        self.solid_clock = Some((0, 0));
+    }
+
+    pub fn tick_timers(&mut self, dt_ms: u64) {
+        self.garbage_queue.tick(dt_ms);
+        let Some((elapsed, raised)) = self.solid_clock.as_mut() else {
+            return;
+        };
+        *elapsed = elapsed.saturating_add(dt_ms);
+        while *raised < SOLID_ROWS_MAX && *elapsed >= u64::from(*raised) * SOLID_INTERVAL_MS {
+            *raised += 1;
+            self.solid_to_add += 1;
+        }
     }
 }
 

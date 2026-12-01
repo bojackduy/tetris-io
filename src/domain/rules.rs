@@ -43,6 +43,7 @@ pub fn step(
     if state.game_over {
         return events;
     }
+    state.tick_timers(dt_ms);
 
     let mut soft_drop_pressed = false;
     update_grounded(state);
@@ -368,10 +369,14 @@ fn lock_piece(state: &mut GameState, events: &mut Vec<Event>) {
         events.push(Event::OutgoingGarbage(remaining));
     }
 
-    if state.pending_garbage() > 0 && state.apply_pending_garbage() {
-        state.game_over = true;
-        events.push(Event::GameOver);
-        return;
+    // Jstris placeBlock(): solid rows first, then queued attacks — and attacks
+    // only enter when this placement cleared nothing ("full" garbage blocking).
+    while state.solid_to_add > 0 {
+        state.board.add_solid_row();
+        state.solid_to_add -= 1;
+    }
+    if cleared == 0 {
+        state.apply_ready_garbage();
     }
 
     state.pieces_placed = state.pieces_placed.saturating_add(1);
@@ -803,7 +808,7 @@ fn corner_occupied(board: &Board, x: i32, y: i32) -> bool {
 fn full_rows_mask(board: &Board) -> [bool; BOARD_HEIGHT] {
     let mut mask = [false; BOARD_HEIGHT];
     for (y, row) in board.cells().iter().enumerate() {
-        mask[y] = row.iter().all(|cell| cell.is_some());
+        mask[y] = !board.is_solid_row(y) && row.iter().all(|cell| cell.is_some());
     }
     mask
 }

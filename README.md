@@ -15,6 +15,7 @@ This is a modern Tetris implementation featuring a clean, deterministic core eng
 - **Classic Tetris gameplay** in the terminal
 - **Modern mechanics**: SRS rotation, wall kicks, lock delay, move reset
 - **Game modes**: Endless, Blitz (2:00), 40 Lines
+- **Multiplayer rooms** for 2-12 players over WebSocket, joinable by LAN address or through an HTTP tunnel URL, with Jstris garbage rules and live opponent boards ([docs/MULTIPLAYER.md](docs/MULTIPLAYER.md))
 - **Deterministic 7-bag RNG** for fair piece distribution
 - **Ghost piece** showing landing position
 - **Hold queue** and **next piece preview** (5 pieces)
@@ -96,5 +97,4 @@ cargo run --release
 - Full SRS rotation with all wall kicks
 - Advanced scoring with back-to-back bonuses
 - T-Spin detection and Mini T-Spin recognition
-- Online multiplayer with rollback netcode
 - Replay system with deterministic input logs

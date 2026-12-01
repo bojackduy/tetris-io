@@ -47,8 +47,8 @@ pub enum GameOverIntent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetOverIntent {
     None,
-    Menu,
-    Quit,
+    Lobby,
+    Leave,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,10 +196,10 @@ pub fn reduce_net_over_input(
             NetOverIntent::None
         }
         UiKey::Enter => match *selected {
-            0 => NetOverIntent::Menu,
-            _ => NetOverIntent::Quit,
+            0 => NetOverIntent::Lobby,
+            _ => NetOverIntent::Leave,
         },
-        UiKey::Esc => NetOverIntent::Menu,
+        UiKey::Esc => NetOverIntent::Lobby,
         _ => NetOverIntent::None,
     }
 }

@@ -6,7 +6,6 @@ use crate::domain::rules::{RulesConfig, step};
 use crate::domain::state::GameState;
 use crate::domain::timing::clamp_dt_ms;
 
-use super::flow::NetOutcome;
 use super::session::GameSessionState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +36,9 @@ pub fn advance_single_player(
 
     let events = step(&mut session.state, cfg, dt_ms, commands, soft_drop_active);
     if events.iter().any(|e| matches!(e, Event::GameOver)) {
-        session.game_over_time = Some(session.elapsed_secs(now));
+        let ms = session.elapsed_ms(now);
+        session.game_over_ms = Some(ms);
+        session.game_over_time = Some(ms / 1000);
         return SinglePlayerStep::Ended;
     }
     SinglePlayerStep::Continue { events }
@@ -51,24 +52,4 @@ pub fn advance_sim_state(
     soft_drop_active: bool,
 ) -> Vec<Event> {
     step(state, cfg, dt_ms, commands, soft_drop_active)
-}
-
-pub fn compute_net_outcome(
-    local_game_over: bool,
-    remote_over: bool,
-    remote_disconnect: bool,
-) -> Option<NetOutcome> {
-    if !local_game_over && !remote_over {
-        return None;
-    }
-    let outcome = if remote_disconnect {
-        NetOutcome::Disconnect
-    } else if local_game_over && remote_over {
-        NetOutcome::Draw
-    } else if local_game_over {
-        NetOutcome::Lose
-    } else {
-        NetOutcome::Win
-    };
-    Some(outcome)
 }

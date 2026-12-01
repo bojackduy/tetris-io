@@ -22,8 +22,7 @@ pub struct NetSessionState {
     pub state: GameState,
     pub start_time: Instant,
     pub last_frame: Instant,
-    pub remote_over: bool,
-    pub remote_disconnect: bool,
+    pub end_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,16 +135,23 @@ impl NetSessionState {
             state: GameState::new(seed),
             start_time: now,
             last_frame: now,
-            remote_over: false,
-            remote_disconnect: false,
+            end_ms: None,
         }
     }
 
     pub fn elapsed_ms(&self, now: Instant) -> u64 {
-        now.duration_since(self.start_time).as_millis() as u64
+        self.end_ms
+            .unwrap_or_else(|| now.duration_since(self.start_time).as_millis() as u64)
     }
 
     pub fn elapsed_secs(&self, now: Instant) -> u64 {
         self.elapsed_ms(now) / 1000
+    }
+
+    /// Freeze the match clock; the result screen keeps showing the final time.
+    pub fn finish(&mut self, now: Instant) {
+        if self.end_ms.is_none() {
+            self.end_ms = Some(self.elapsed_ms(now));
+        }
     }
 }

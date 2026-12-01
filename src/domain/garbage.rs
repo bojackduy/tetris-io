@@ -72,6 +72,8 @@ impl Default for GarbageConfig {
 pub struct GarbageChunk {
     pub lines: u32,
     pub hole: usize,
+    /// Time spent in the queue; Jstris stamps each attack on arrival.
+    pub age_ms: u64,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -108,7 +110,20 @@ impl GarbageQueue {
         cancelled
     }
 
-    pub fn drain_all(&mut self) -> Vec<GarbageChunk> {
-        self.chunks.drain(..).collect()
+    pub fn tick(&mut self, dt_ms: u64) {
+        for chunk in &mut self.chunks {
+            chunk.age_ms = chunk.age_ms.saturating_add(dt_ms);
+        }
+    }
+
+    /// Jstris `addGarbageFromQueue`: takes attacks in arrival order and stops at
+    /// the first one that has not yet waited longer than `delay_ms` (`gDelay`).
+    pub fn take_ready(&mut self, delay_ms: u64) -> Vec<GarbageChunk> {
+        let ready = self
+            .chunks
+            .iter()
+            .take_while(|chunk| chunk.age_ms > delay_ms)
+            .count();
+        self.chunks.drain(..ready).collect()
     }
 }

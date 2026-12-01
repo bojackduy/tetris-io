@@ -14,6 +14,8 @@ pub struct AppConfig {
     pub rotation_sound: bool,
     pub ghost: bool,
     pub grid_style: u8,
+    /// Refresh rate (Hz) of the display Jstris runs on; 0 = exact ms timers.
+    pub ref_hz: u32,
     pub key_bindings: KeyBindings,
 }
 
@@ -34,6 +36,7 @@ impl Default for AppConfig {
             rotation_sound: false,
             ghost: true,
             grid_style: 1,
+            ref_hz: 60,
             key_bindings: KeyBindings::default(),
         }
     }
@@ -42,8 +45,11 @@ impl Default for AppConfig {
 impl AppConfig {
     pub fn apply_jstris_profile(&mut self) {
         let bindings = self.key_bindings;
+        // The display rate describes the player's screen, not the Jstris profile.
+        let ref_hz = self.ref_hz;
         *self = Self::default();
         self.key_bindings = bindings;
+        self.ref_hz = ref_hz;
     }
 
     pub fn soft_drop_label(&self) -> String {

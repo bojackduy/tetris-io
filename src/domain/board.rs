@@ -15,6 +15,8 @@ pub type Cell = Option<PieceType>;
 pub struct Board {
     cells: [[Cell; BOARD_WIDTH]; BOARD_HEIGHT],
     garbage: [[bool; BOARD_WIDTH]; BOARD_HEIGHT],
+    /// Unclearable rows at the bottom (Jstris `solidHeight`).
+    solid_rows: usize,
 }
 
 impl Default for Board {
@@ -22,6 +24,7 @@ impl Default for Board {
         Self {
             cells: [[None; BOARD_WIDTH]; BOARD_HEIGHT],
             garbage: [[false; BOARD_WIDTH]; BOARD_HEIGHT],
+            solid_rows: 0,
         }
     }
 }
@@ -64,8 +67,9 @@ impl Board {
 
     pub fn clear_full_rows(&mut self) -> usize {
         let mut cleared = 0usize;
-        let mut dst = BOARD_HEIGHT as i32 - 1;
-        for src in (0..BOARD_HEIGHT as i32).rev() {
+        let floor = (BOARD_HEIGHT - self.solid_rows) as i32;
+        let mut dst = floor - 1;
+        for src in (0..floor).rev() {
             let full = self.is_row_full(src as usize);
             if full {
                 cleared += 1;
@@ -86,43 +90,47 @@ impl Board {
     }
 
     pub fn insert_garbage(&mut self, lines: u32, holes: &[usize]) -> bool {
-        let lines = lines.min(BOARD_HEIGHT as u32);
-        if lines == 0 {
+        // Garbage rises above the solid rows (Jstris `addGarbage`).
+        let floor = BOARD_HEIGHT - self.solid_rows;
+        let l = (lines as usize).min(floor);
+        if l == 0 {
             return false;
         }
-        let l = lines as usize;
-
-        let mut top_out = false;
-        for row in self.cells.iter().take(l) {
-            if row.iter().any(|c| c.is_some()) {
-                top_out = true;
-                break;
-            }
-        }
-
-        let mut next = [[None; BOARD_WIDTH]; BOARD_HEIGHT];
-        let mut next_garbage = [[false; BOARD_WIDTH]; BOARD_HEIGHT];
-        next[..(BOARD_HEIGHT - l)].copy_from_slice(&self.cells[l..(BOARD_HEIGHT - l) + l]);
-        next_garbage[..(BOARD_HEIGHT - l)]
-            .copy_from_slice(&self.garbage[l..(BOARD_HEIGHT - l) + l]);
+        let top_out = self.cells[..l]
+            .iter()
+            .any(|row| row.iter().any(|c| c.is_some()));
+        self.cells.copy_within(l..floor, 0);
+        self.garbage.copy_within(l..floor, 0);
         for i in 0..l {
-            let row = BOARD_HEIGHT - l + i;
+            let row = floor - l + i;
             let hole = holes.get(i).copied().unwrap_or(0) % BOARD_WIDTH;
-            let mut new_row = [None; BOARD_WIDTH];
-            let mut new_garbage = [false; BOARD_WIDTH];
             for x in 0..BOARD_WIDTH {
-                if x != hole {
-                    new_row[x] = Some(PieceType::O);
-                    new_garbage[x] = true;
-                }
+                self.cells[row][x] = (x != hole).then_some(PieceType::O);
+                self.garbage[row][x] = x != hole;
             }
-            next[row] = new_row;
-            next_garbage[row] = new_garbage;
         }
-
-        self.cells = next;
-        self.garbage = next_garbage;
         top_out
+    }
+
+    /// Jstris `addSolidGarbage`: everything moves up one row and an unclearable
+    /// row appears at the bottom. Capped at the visible height.
+    pub fn add_solid_row(&mut self) {
+        if self.solid_rows >= PLAY_HEIGHT {
+            return;
+        }
+        self.cells.copy_within(1.., 0);
+        self.garbage.copy_within(1.., 0);
+        self.cells[BOARD_HEIGHT - 1] = [Some(PieceType::O); BOARD_WIDTH];
+        self.garbage[BOARD_HEIGHT - 1] = [true; BOARD_WIDTH];
+        self.solid_rows += 1;
+    }
+
+    pub fn solid_rows(&self) -> usize {
+        self.solid_rows
+    }
+
+    pub fn is_solid_row(&self, y: usize) -> bool {
+        y >= BOARD_HEIGHT - self.solid_rows && y < BOARD_HEIGHT
     }
 
     fn is_row_full(&self, row: usize) -> bool {

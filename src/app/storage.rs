@@ -33,6 +33,15 @@ impl Storage {
         })
     }
 
+    /// Name shown to other players in multiplayer rooms.
+    pub fn load_player_name(&self) -> io::Result<Option<String>> {
+        self.inner.load_player_name()
+    }
+
+    pub fn save_player_name(&self, name: &str) -> io::Result<()> {
+        self.inner.save_player_name(name)
+    }
+
     pub fn load_config(&self) -> io::Result<Option<AppConfig>> {
         let row = self.inner.load_config()?;
         let Some(stored) = row else {
@@ -72,6 +81,7 @@ impl Storage {
             rotation_sound: stored.rotation_sound,
             ghost: stored.ghost,
             grid_style: stored.grid_style.min(4),
+            ref_hz: stored.ref_hz.min(1000),
             key_bindings,
         };
 
@@ -104,6 +114,7 @@ impl Storage {
             rotation_sound: config.rotation_sound,
             ghost: config.ghost,
             grid_style: config.grid_style,
+            ref_hz: config.ref_hz,
             key_move_left: keycode_to_storage(move_left),
             key_move_right: keycode_to_storage(move_right),
             key_soft_drop: keycode_to_storage(soft_drop),

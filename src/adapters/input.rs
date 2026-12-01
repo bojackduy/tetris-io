@@ -125,6 +125,10 @@ pub struct InputConfig {
     pub das_ms: u64,
     pub arr_ms: u64,
     pub dcd_ms: u64,
+    /// Refresh rate of the browser Jstris is compared against. Jstris checks
+    /// auto-repeat once per animation frame, so its real repeat interval is ARR
+    /// rounded up to whole frames. Zero keeps exact millisecond timers.
+    pub frame_hz: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +168,9 @@ pub struct InputState {
     down_held: bool,
     active_dir: Option<Dir>,
     next_repeat_at: Option<Instant>,
+    // Jstris `ARRtime`: set when the DAS timer fires, then at each repeat.
+    arr_time: Option<Instant>,
+    frame_epoch: Option<Instant>,
     lockout_until: Option<Instant>,
     enhanced_input: bool,
     key_presses: u32,
@@ -179,6 +186,8 @@ impl InputState {
             down_held: false,
             active_dir: None,
             next_repeat_at: None,
+            arr_time: None,
+            frame_epoch: None,
             lockout_until: None,
             enhanced_input: false,
             key_presses: 0,
@@ -199,8 +208,13 @@ impl InputState {
         }
     }
 
-    /// Emit every elapsed ARR tick, anchored to the DAS deadline, not the frame.
+    /// Emit the auto-repeat moves due by `now`.
+    ///
+    /// With `frame_hz` set this follows shipped Jstris (`setDASto`, `activateDAS`,
+    /// `autoRepeat`): the DAS timer only arms the repeat, then each animation
+    /// frame moves at most one cell once ARR has elapsed since the last one.
     pub fn repeat_commands(&mut self, now: Instant, out: &mut Vec<Command>) {
+        let epoch = *self.frame_epoch.get_or_insert(now);
         if self.lockout_active(now) || !self.enhanced_input {
             return;
         }
@@ -217,11 +231,27 @@ impl InputState {
             return;
         }
         let interval = Duration::from_millis(self.cfg.arr_ms);
-        while next <= now {
-            out.push(dir.to_command());
-            next += interval;
+        if self.cfg.frame_hz == 0 {
+            while next <= now {
+                out.push(dir.to_command());
+                next += interval;
+            }
+            self.next_repeat_at = Some(next);
+            return;
         }
-        self.next_repeat_at = Some(next);
+        let frame_ns = 1_000_000_000 / u128::from(self.cfg.frame_hz);
+        let mut arr_time = self.arr_time.unwrap_or(next);
+        loop {
+            let due = (arr_time + interval).saturating_duration_since(epoch);
+            let frames = due.as_nanos().div_ceil(frame_ns);
+            let frame = epoch + Duration::from_nanos((frames * frame_ns) as u64);
+            if frame > now {
+                break;
+            }
+            out.push(dir.to_command());
+            arr_time = frame;
+        }
+        self.arr_time = Some(arr_time);
     }
 
     fn handle_key(&mut self, key: KeyEvent, now: Instant, out: &mut Vec<Command>) {
@@ -318,6 +348,7 @@ impl InputState {
                 *pressed_at = Some(now);
                 self.active_dir = Some(dir);
                 self.next_repeat_at = Some(now + Duration::from_millis(self.cfg.das_ms));
+                self.arr_time = None;
                 self.apply_lockout_cutoff();
                 if !locked {
                     out.push(dir.to_command());
@@ -342,6 +373,7 @@ impl InputState {
                         (start + Duration::from_millis(self.cfg.das_ms))
                             .max(now + Duration::from_millis(self.cfg.dcd_ms))
                     });
+                    self.arr_time = None;
                     self.apply_lockout_cutoff();
                 }
             }
@@ -397,6 +429,7 @@ impl InputState {
         self.down_held = false;
         self.active_dir = None;
         self.next_repeat_at = None;
+        self.arr_time = None;
         self.lockout_until = None;
     }
 

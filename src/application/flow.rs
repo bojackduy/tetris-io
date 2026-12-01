@@ -20,7 +20,7 @@ pub const MENU_JOIN: usize = 5;
 pub const MENU_SCORES: usize = 6;
 pub const MENU_SETTINGS: usize = 7;
 pub const GAME_OVER_ITEMS: [&str; 3] = ["Retry", "Menu", "Quit"];
-pub const NET_OVER_ITEMS: [&str; 2] = ["Menu", "Quit"];
+pub const NET_OVER_ITEMS: [&str; 2] = ["Lobby", "Leave room"];
 pub const PAUSE_ITEMS: [&str; 3] = ["Resume", "Menu", "Quit"];
 pub const BLITZ_DEFAULT_SECS: u64 = 120;
 pub const BLITZ_MIN_SECS: u64 = 30;
@@ -34,7 +34,6 @@ pub const CHEESE_DEFAULT_TARGET: u32 = 10;
 pub const CHEESE_MIN_TARGET: u32 = 10;
 pub const CHEESE_MAX_TARGET: u32 = PLAY_HEIGHT as u32 + 20;
 pub const CHEESE_STEP_TARGET: u32 = 1;
-pub const NET_HANDSHAKE_TIMEOUT_SECS: u64 = 10;
 
 const BLITZ_LABEL_WIDTH: usize = 26;
 const FORTY_LINES_LABEL_WIDTH: usize = 26;
@@ -58,13 +57,15 @@ pub enum Screen {
     },
     NameEntry,
     HighScores,
-    NetHostWait,
     NetJoinInput,
-    NetJoinWait,
+    /// In a room, between rounds (or still connecting).
+    NetLobby {
+        renaming: bool,
+    },
     NetPlaying,
+    /// Round results over the final boards.
     NetOver {
         selected: usize,
-        outcome: NetOutcome,
     },
 }
 
@@ -91,6 +92,7 @@ impl GameMode {
 pub enum SettingItem {
     Das,
     Arr,
+    RefHz,
     Dcd,
     SoftDropSpeed,
     SoundVolume,
@@ -109,19 +111,12 @@ pub enum SettingItem {
     Back,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NetOutcome {
-    Win,
-    Lose,
-    Draw,
-    Disconnect,
-}
-
 impl SettingItem {
     pub fn label(self) -> &'static str {
         match self {
             SettingItem::Das => "DAS (ms)",
             SettingItem::Arr => "ARR (ms)",
+            SettingItem::RefHz => "Jstris screen",
             SettingItem::Dcd => "DCD (ms)",
             SettingItem::SoftDropSpeed => "Soft-drop speed",
             SettingItem::SoundVolume => "Sound volume (%)",
@@ -156,9 +151,10 @@ impl SettingItem {
     }
 }
 
-pub const SETTINGS_ITEMS: [SettingItem; 18] = [
+pub const SETTINGS_ITEMS: [SettingItem; 19] = [
     SettingItem::Das,
     SettingItem::Arr,
+    SettingItem::RefHz,
     SettingItem::Dcd,
     SettingItem::SoftDropSpeed,
     SettingItem::SoundVolume,

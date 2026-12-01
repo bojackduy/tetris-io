@@ -18,6 +18,7 @@ fn input(das_ms: u64, arr_ms: u64, dcd_ms: u64) -> InputState {
             das_ms,
             arr_ms,
             dcd_ms,
+            frame_hz: 0,
         },
         KeyBindings::default(),
     )
@@ -795,6 +796,7 @@ fn manual_press_count_covers_game_actions_not_quit_and_survives_pause() {
             das_ms: 100,
             arr_ms: 4,
             dcd_ms: 33,
+            frame_hz: 0,
         },
         KeyBindings::default(),
     );
@@ -848,4 +850,99 @@ fn legacy_manual_press_count_honestly_includes_indistinguishable_os_presses() {
     assert!(poll(&mut input, at(start, 1000)).is_empty());
     input.clear_motion();
     assert_eq!(input.key_presses(), 3);
+}
+
+/// Reference: live Jstris measured 2026-11-30 on a 144 Hz display with DAS 133 /
+/// ARR 10 — DAS timer fired at 134–135 ms, first repeat at 145–152 ms, then one
+/// cell every 13.1–14.8 ms (two 6.94 ms frames), never the configured 10 ms.
+fn jstris_hold_times(frame_hz: u32, phase_us: u64) -> Vec<f64> {
+    let start = Instant::now();
+    let mut input = InputState::new(
+        InputConfig {
+            das_ms: 133,
+            arr_ms: 10,
+            dcd_ms: 0,
+            frame_hz,
+        },
+        KeyBindings::default(),
+    );
+    input.set_enhanced_input(true);
+    assert!(poll(&mut input, start).is_empty());
+    let press = start + Duration::from_micros(phase_us);
+    assert_eq!(
+        key(&mut input, KeyCode::Left, KeyEventKind::Press, press),
+        [Command::MoveLeft]
+    );
+    let mut times = Vec::new();
+    for step in 1..=1600u64 {
+        let now = press + Duration::from_micros(step * 250);
+        let moves = poll(&mut input, now);
+        assert!(moves.len() <= 1, "more than one cell in a 0.25 ms poll");
+        if !moves.is_empty() {
+            times.push(step as f64 * 0.25);
+        }
+    }
+    times
+}
+
+#[test]
+fn jstris_frame_quantised_repeat_matches_live_144hz_measurement() {
+    for phase_us in [0, 1_700, 3_100, 5_900] {
+        let times = jstris_hold_times(144, phase_us);
+        // The DAS timer arms the repeat; the first cell needs ARR plus a frame edge.
+        assert!(
+            (143.0..=150.2).contains(&times[0]),
+            "first repeat at {} ms",
+            times[0]
+        );
+        for pair in times.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!((13.6..=14.2).contains(&gap), "repeat gap {gap} ms");
+        }
+        // 400 ms hold: about (400 - 147) / 13.9 = 18 cells, not 26 as with a 10 ms timer.
+        assert!((18..=19).contains(&times.len()), "{} repeats", times.len());
+    }
+}
+
+#[test]
+fn jstris_frame_quantised_repeat_is_one_frame_per_cell_at_60hz() {
+    let times = jstris_hold_times(60, 4_000);
+    assert!((143.0..=159.9).contains(&times[0]));
+    for pair in times.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!((16.4..=17.0).contains(&gap), "repeat gap {gap} ms");
+    }
+}
+
+#[test]
+fn jstris_frame_quantised_repeat_stops_on_release_and_rearms_on_next_press() {
+    let start = Instant::now();
+    let mut input = InputState::new(
+        InputConfig {
+            das_ms: 133,
+            arr_ms: 10,
+            dcd_ms: 0,
+            frame_hz: 144,
+        },
+        KeyBindings::default(),
+    );
+    input.set_enhanced_input(true);
+    poll(&mut input, start);
+    key(&mut input, KeyCode::Right, KeyEventKind::Press, start);
+    assert_eq!(poll(&mut input, at(start, 160)).len(), 2);
+    key(
+        &mut input,
+        KeyCode::Right,
+        KeyEventKind::Release,
+        at(start, 161),
+    );
+    assert!(poll(&mut input, at(start, 400)).is_empty());
+    key(
+        &mut input,
+        KeyCode::Right,
+        KeyEventKind::Press,
+        at(start, 500),
+    );
+    assert!(poll(&mut input, at(start, 500 + 142)).is_empty());
+    assert_eq!(poll(&mut input, at(start, 500 + 151)), [Command::MoveRight]);
 }

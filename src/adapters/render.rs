@@ -7,6 +7,7 @@ use ratatui::{
 };
 
 use crate::adapters::input::{KeyBindings, keycode_label};
+use crate::adapters::net::{Matrix, ResultRow};
 use crate::domain::{
     board::{BOARD_WIDTH, VISIBLE_HEIGHT, VISIBLE_START_Y},
     piece::{Piece, PieceType},
@@ -153,7 +154,12 @@ fn render_status_bar(frame: &mut Frame, area: Rect, ctx: RenderContext) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(
-            "F4: Restart  P/Esc: Pause   ",
+            // A live round cannot be paused or restarted.
+            if ctx.mode_label == "VERSUS" {
+                "Esc: Leave room   "
+            } else {
+                "F4: Restart  P/Esc: Pause   "
+            },
             Style::default().fg(Color::DarkGray),
         ),
         input_span,
@@ -1058,7 +1064,9 @@ fn render_board(frame: &mut Frame, area: Rect, state: &GameState, ctx: RenderCon
                 };
                 Span::styled(glyph, style)
             } else if let Some(kind) = filled_kind {
-                let color = if state.board.is_garbage_cell(x, y) {
+                let color = if state.board.is_solid_row(y as usize) {
+                    solid_color()
+                } else if state.board.is_garbage_cell(x, y) {
                     garbage_color()
                 } else {
                     piece_color(kind)
@@ -1244,6 +1252,10 @@ fn garbage_color() -> Color {
     Color::Rgb(153, 153, 153) // #999999
 }
 
+fn solid_color() -> Color {
+    Color::Rgb(106, 106, 106) // #6A6A6A
+}
+
 fn ascii_title_lines() -> Vec<Line<'static>> {
     let style = Style::default()
         .fg(Color::Cyan)
@@ -1344,4 +1356,424 @@ fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
         width,
         height,
     }
+}
+
+// ------------------------------------------------------------- multiplayer
+
+/// Columns between the main playfield and the opponent slots.
+const SLOT_MARGIN: u16 = 1;
+/// Slots sit side by side: each one's red-bar column separates it from the last.
+const SLOT_GAP: u16 = 0;
+const SLOT_FIELD_ROWS: usize = 20;
+const SLOT_FIELD_COLS: usize = 10;
+
+/// Another player's board in the room view (a Jstris "slot").
+#[derive(Debug, Clone, Copy)]
+pub struct OpponentSlot<'a> {
+    pub name: &'a str,
+    pub matrix: Option<&'a Matrix>,
+    pub red_bar: u8,
+    pub playing: bool,
+    /// Place once out of the round; 0 while playing or not in the round.
+    pub place: u32,
+    /// The local player's attacks currently go to this slot.
+    pub targeted: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct VersusView<'a> {
+    pub slots: &'a [OpponentSlot<'a>],
+    /// The local player's place once out of the round; 0 while playing.
+    pub place: u32,
+}
+
+/// What the round-results overlay shows.
+#[derive(Debug, Clone, Copy)]
+pub struct ResultsView<'a> {
+    pub results: &'a [ResultRow],
+    pub my_cid: u32,
+    pub selected: usize,
+    pub items: &'a [&'a str],
+}
+
+/// How the opponent slots are arranged beside the main board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotGrid {
+    pub rows: u16,
+    pub cols: u16,
+    /// Full-size cells (2x1 characters) instead of half-block miniatures.
+    pub big: bool,
+    /// Slots that fit; the rest are summarised as "+N more".
+    pub shown: usize,
+}
+
+impl SlotGrid {
+    /// Width and height of one slot: red bar + field, and a name row below.
+    pub fn slot_size(self) -> (u16, u16) {
+        if self.big {
+            (1 + 2 * SLOT_FIELD_COLS as u16, SLOT_FIELD_ROWS as u16 + 1)
+        } else {
+            (1 + SLOT_FIELD_COLS as u16, SLOT_FIELD_ROWS as u16 / 2 + 1)
+        }
+    }
+
+    pub fn width(self) -> u16 {
+        match self.cols {
+            0 => 0,
+            cols => cols * (self.slot_size().0 + SLOT_GAP) - SLOT_GAP,
+        }
+    }
+}
+
+/// Jstris `GameSlots.numRows`: 1 row up to 3 slots, 2 up to 10, 3 up to 39, then 4.
+fn jstris_slot_rows(slots: usize) -> u16 {
+    match slots {
+        0..=3 => 1,
+        4..=10 => 2,
+        11..=39 => 3,
+        _ => 4,
+    }
+}
+
+/// Jstris `GameSlots.setup` for a character grid: Jstris's row count, the largest
+/// slot size that shows everyone, and more rows when the terminal is too narrow.
+pub fn slot_grid(slots: usize, width: u16, height: u16) -> SlotGrid {
+    let none = SlotGrid {
+        rows: 0,
+        cols: 0,
+        big: false,
+        shown: 0,
+    };
+    if slots == 0 {
+        return none;
+    }
+    for big in [true, false] {
+        let probe = SlotGrid { big, ..none };
+        let (slot_w, slot_h) = probe.slot_size();
+        let fit_cols = (width + SLOT_GAP) / (slot_w + SLOT_GAP);
+        let fit_rows = height / slot_h;
+        if fit_cols == 0 || fit_rows == 0 {
+            continue;
+        }
+        let cols_for = |rows: u16| (slots as u16).div_ceil(rows);
+        let mut rows = jstris_slot_rows(slots).min(fit_rows);
+        while cols_for(rows) > fit_cols && rows < fit_rows {
+            rows += 1;
+        }
+        let cols = cols_for(rows).min(fit_cols);
+        let shown = usize::from(rows * cols).min(slots);
+        if shown == slots || !big {
+            return SlotGrid {
+                rows,
+                cols,
+                big,
+                shown,
+            };
+        }
+    }
+    none
+}
+
+fn slot_cell_color(id: u8, alive: bool) -> Option<Color> {
+    // Jstris paints a finished board with colour 9.
+    let color = match id {
+        0 => return None,
+        _ if !alive => solid_color(),
+        1 => piece_color(PieceType::Z),
+        2 => piece_color(PieceType::L),
+        3 => piece_color(PieceType::O),
+        4 => piece_color(PieceType::S),
+        5 => piece_color(PieceType::I),
+        6 => piece_color(PieceType::J),
+        7 => piece_color(PieceType::T),
+        8 => garbage_color(),
+        _ => solid_color(),
+    };
+    Some(color)
+}
+
+/// Jstris `Game.getPlaceColor`.
+pub fn place_label(place: u32) -> (String, Color) {
+    let suffix = match (place % 10, place % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    let color = match place {
+        1 => Color::Yellow,
+        2 => Color::Rgb(255, 165, 0),
+        3 => Color::Rgb(252, 109, 61),
+        _ => Color::Rgb(0, 191, 255),
+    };
+    (format!("{place}{suffix}"), color)
+}
+
+fn render_slot(frame: &mut Frame, area: Rect, slot: &OpponentSlot, big: bool) {
+    const EMPTY: Color = Color::Rgb(26, 26, 30);
+    const RED: Color = Color::Rgb(215, 15, 55);
+    let alive = slot.playing || slot.place == 0;
+    let cell = |row: usize, col: usize| {
+        slot.matrix
+            .and_then(|m| slot_cell_color(m[row][col], alive))
+            .unwrap_or(EMPTY)
+    };
+    let red = |row: usize| SLOT_FIELD_ROWS - row <= usize::from(slot.red_bar);
+    let mut lines: Vec<Line> = Vec::new();
+    if big {
+        for row in 0..SLOT_FIELD_ROWS {
+            let mut spans = vec![Span::styled(
+                if red(row) { "█" } else { " " },
+                Style::default().fg(RED),
+            )];
+            spans.extend(
+                (0..SLOT_FIELD_COLS)
+                    .map(|col| Span::styled("  ", Style::default().bg(cell(row, col)))),
+            );
+            lines.push(Line::from(spans));
+        }
+    } else {
+        for row in (0..SLOT_FIELD_ROWS).step_by(2) {
+            let bar = match (red(row), red(row + 1)) {
+                (true, _) => "█",
+                (false, true) => "▄",
+                _ => " ",
+            };
+            let mut spans = vec![Span::styled(bar, Style::default().fg(RED))];
+            spans.extend((0..SLOT_FIELD_COLS).map(|col| {
+                Span::styled(
+                    "▀",
+                    Style::default().fg(cell(row, col)).bg(cell(row + 1, col)),
+                )
+            }));
+            lines.push(Line::from(spans));
+        }
+    }
+    let name_width = usize::from(area.width.saturating_sub(1));
+    let name: String = slot.name.chars().take(name_width).collect();
+    let name = if slot.targeted {
+        Span::styled(
+            format!("▸{name}"),
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        let color = if alive { Color::Gray } else { Color::DarkGray };
+        Span::styled(format!(" {name}"), Style::default().fg(color))
+    };
+    lines.push(Line::from(name));
+    frame.render_widget(Paragraph::new(lines), area);
+
+    if slot.place > 0 {
+        let (text, color) = place_label(slot.place);
+        let field_w = area.width.saturating_sub(1);
+        let field_h = area.height.saturating_sub(1);
+        let width = (text.chars().count() as u16 + 2).min(field_w);
+        // Jstris `printSlotPlace` writes the place at 77% of the field height.
+        let label = Rect {
+            x: area.x + 1 + field_w.saturating_sub(width) / 2,
+            y: area.y + field_h * 77 / 100,
+            width,
+            height: 1,
+        };
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                text,
+                Style::default()
+                    .fg(color)
+                    .bg(Color::Black)
+                    .add_modifier(Modifier::BOLD),
+            ))
+            .alignment(Alignment::Center)
+            .style(Style::default().bg(Color::Black)),
+            label,
+        );
+    }
+}
+
+/// The local game with the other players' boards beside it.
+pub fn render_versus(frame: &mut Frame, state: &GameState, ctx: RenderContext, view: VersusView) {
+    let area = frame.area();
+    let board_height = VISIBLE_HEIGHT as u16 + 2;
+    let grid = slot_grid(
+        view.slots.len(),
+        area.width.saturating_sub(TOTAL_PLAY_WIDTH + SLOT_MARGIN),
+        board_height.min(area.height),
+    );
+    let slots_w = grid.width();
+    let total = TOTAL_PLAY_WIDTH
+        + if slots_w > 0 {
+            SLOT_MARGIN + slots_w
+        } else {
+            0
+        };
+    let main = Rect {
+        x: area.x + area.width.saturating_sub(total) / 2,
+        y: area.y,
+        width: TOTAL_PLAY_WIDTH.min(area.width),
+        height: area.height,
+    };
+    render_game_at(frame, main, state, ctx);
+    let (_, _, board_area, _, _) = playfield_layout(main);
+
+    if view.place > 0 {
+        let (text, color) = place_label(view.place);
+        let banner = centered_rect(board_area, 12, 3);
+        frame.render_widget(Clear, banner);
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                text,
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            ))
+            .alignment(Alignment::Center)
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(color)),
+            ),
+            banner,
+        );
+    }
+
+    let (slot_w, slot_h) = grid.slot_size();
+    let origin_x = main.x + TOTAL_PLAY_WIDTH + SLOT_MARGIN;
+    for (index, slot) in view.slots.iter().take(grid.shown).enumerate() {
+        let (row, col) = (index as u16 / grid.cols, index as u16 % grid.cols);
+        let rect = Rect {
+            x: origin_x + col * (slot_w + SLOT_GAP),
+            y: board_area.y + row * slot_h,
+            width: slot_w,
+            height: slot_h,
+        };
+        if rect.right() <= area.right() && rect.bottom() <= area.bottom() {
+            render_slot(frame, rect, slot, grid.big);
+        }
+    }
+    let hidden = view.slots.len() - grid.shown;
+    if hidden > 0 && board_area.bottom() < area.bottom() {
+        let text = format!("+{hidden} more");
+        let rect = Rect {
+            x: origin_x.min(area.right().saturating_sub(text.len() as u16)),
+            y: board_area.bottom(),
+            width: (text.len() as u16).min(area.width),
+            height: 1,
+        };
+        frame.render_widget(
+            Paragraph::new(Span::styled(text, Style::default().fg(Color::DarkGray))),
+            rect,
+        );
+    }
+}
+
+fn result_time(secs: f64) -> String {
+    if secs < 0.0 {
+        "left".to_string()
+    } else {
+        format_time_jstris((secs * 1000.0).round() as u64)
+    }
+}
+
+/// Round results over the final boards (Jstris `Live.displayResults`).
+pub fn render_versus_results(
+    frame: &mut Frame,
+    state: &GameState,
+    ctx: RenderContext,
+    view: VersusView,
+    results: ResultsView,
+) {
+    let ResultsView {
+        results,
+        my_cid,
+        selected,
+        items,
+    } = results;
+    render_versus(frame, state, ctx, VersusView { place: 0, ..view });
+    let area = frame.area();
+    let my_place = results
+        .iter()
+        .find(|r| r.cid == my_cid)
+        .map_or(0, |r| r.place);
+    let (title, color) = match my_place {
+        0 => ("ROUND OVER".to_string(), Color::Rgb(227, 159, 2)),
+        1 => ("1ST - YOU WIN".to_string(), Color::Rgb(89, 177, 1)),
+        place => {
+            let (label, color) = place_label(place);
+            (format!("{} PLACE", label.to_uppercase()), color)
+        }
+    };
+    let height = (results.len() as u16 + items.len() as u16 + 7).min(area.height);
+    let overlay = centered_rect(area, area.width.saturating_sub(2).min(56), height);
+    frame.render_widget(Clear, overlay);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(color));
+    let inner = block.inner(overlay);
+    frame.render_widget(block, overlay);
+
+    let dim = Style::default().fg(Color::DarkGray);
+    let mut lines = vec![
+        Line::from(Span::styled(
+            title,
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ))
+        .alignment(Alignment::Center),
+        Line::from(Span::styled(
+            format!(
+                " {:<3}{:<16}{:>4} {:>9} {:>5} {:>5} {:>6}",
+                "#", "Name", "Wins", "Time", "Sent", "Recv", "PPS"
+            ),
+            dim,
+        )),
+    ];
+    for row in results {
+        let pps = if row.time_secs > 0.0 {
+            format!("{:.2}", f64::from(row.pieces) / row.time_secs)
+        } else {
+            "-".to_string()
+        };
+        let name: String = row.name.chars().take(15).collect();
+        let style = if row.cid == my_cid {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(Span::styled(
+            format!(
+                " {:<3}{:<16}{:>4} {:>9} {:>5} {:>5} {:>6}",
+                format!("{}.", row.place),
+                name,
+                row.wins,
+                result_time(row.time_secs),
+                row.sent,
+                row.received,
+                pps
+            ),
+            style,
+        )));
+    }
+    let table_h = lines.len() as u16;
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(table_h + 1),
+            Constraint::Min(items.len() as u16),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+    frame.render_widget(Paragraph::new(lines), sections[0]);
+    render_list(
+        frame,
+        items,
+        selected,
+        centered_rect(sections[1], 16, items.len() as u16),
+    );
+    frame.render_widget(
+        Paragraph::new(Span::styled("↵ select   host starts the next round", dim))
+            .alignment(Alignment::Center),
+        sections[2],
+    );
 }

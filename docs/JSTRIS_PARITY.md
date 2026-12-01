@@ -325,8 +325,25 @@ Verified and implemented from those scripts:
 
 1. **Press-only terminals:** without Kitty/CSI-u key-release reporting, terminals cannot distinguish a tap from a hold; the game uses OS repeat and displays a `LEGACY INPUT` warning instead of fabricating holds.
 2. **Non-Rainforest `se0` cues:** `Start`, optional `Rotate`, and `PerfectClear` use original synthesized chimes rather than unverified-license `se0` assets.
-3. **Site-only features:** online rooms, accounts, replays, bots, custom maps, and alternate rotation systems are outside this terminal game's scope.
-4. **Live browser timing traces:** DevTools remote port `127.0.0.1:9222` was unavailable; mechanics were verified against the exact shipped `game.js`/`replayer.js` loaded by the open Jstris page rather than live Chrome DevTools timing captures.
+3. **Site-only features:** accounts, replays, bots, custom maps, and alternate rotation systems are outside this terminal game's scope. Multiplayer rooms follow Jstris's live protocol and garbage rules; see `docs/MULTIPLAYER.md` for what matches and what does not.
+4. **Opposite-direction resume:** with Jstris `DAScancel` on, a direction still held when the other is released restarts a full DAS; the app resumes it after DCD.
+5. **Soft drop at high refresh rates:** Jstris "Fast" moves 2 rows per animation frame (120 rows/s at 60 Hz, 288 at 144 Hz); the app uses a fixed 120 rows/s.
+
+### Live DAS/ARR measurement (2026-11-30)
+
+Measured in the running page (144 Hz display, `DASmethod = 1`, DAS 133, ARR 10) by hooking
+`moveCurrentBlock` / `activateDAS` and dispatching ten 330 ms key holds:
+
+| | Jstris live | App before | App now (`Jstris screen: 144 Hz`) |
+| --- | --- | --- | --- |
+| Key down to first repeat | 145-152 ms | 133-135 ms | 145-150 ms |
+| Interval per cell | 13.1-14.8 ms (mean 13.9) | 8-12 ms (mean 10.0) | 13-15 ms (mean 13.9) |
+
+Jstris arms the repeat with a `setTimeout(DAS)` and then checks it once per animation frame,
+moving at most one cell when `now - ARRtime >= ARR`. ARR is therefore rounded up to whole
+frames: 10 ms becomes 13.9 ms at 144 Hz and 16.7 ms at 60 or 120 Hz. `InputConfig::frame_hz`
+(setting "Jstris screen", default 60 Hz, 0 = exact millisecond timers) reproduces this. App
+figures come from `--trace` on the release binary driven through a PTY.
 
 ## 7. Completion gate
 

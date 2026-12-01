@@ -27,6 +27,7 @@ pub struct StoredConfig {
     pub rotation_sound: bool,
     pub ghost: bool,
     pub grid_style: u8,
+    pub ref_hz: u32,
     pub key_move_left: String,
     pub key_move_right: String,
     pub key_soft_drop: String,
@@ -63,7 +64,7 @@ impl SqliteStorage {
                         lock_delay_ms, lock_reset_limit,
                         key_move_left, key_move_right, key_soft_drop, key_rotate_left,
                         key_rotate_right, key_rotate_180, key_hold, key_hard_drop, key_quit,
-                        sound_volume, rotation_sound, ghost, grid_style
+                        sound_volume, rotation_sound, ghost, grid_style, ref_hz
                  FROM config WHERE id = 1",
             )
             .map_err(to_io_err)?;
@@ -91,6 +92,7 @@ impl SqliteStorage {
                 rotation_sound: row.get(18)?,
                 ghost: row.get(19)?,
                 grid_style: row.get(20)?,
+                ref_hz: row.get(21)?,
             })
         })
         .optional()
@@ -105,10 +107,10 @@ impl SqliteStorage {
                     lock_delay_ms, lock_reset_limit,
                     key_move_left, key_move_right, key_soft_drop, key_rotate_left,
                     key_rotate_right, key_rotate_180, key_hold, key_hard_drop, key_quit,
-                    sound_volume, rotation_sound, ghost, grid_style, profile_version
+                    sound_volume, rotation_sound, ghost, grid_style, ref_hz, profile_version
                 ) VALUES (
                     1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                    ?18, ?19, ?20, ?21, 2
+                    ?18, ?19, ?20, ?21, ?22, 2
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     gravity_ms = excluded.gravity_ms,
@@ -132,6 +134,7 @@ impl SqliteStorage {
                     rotation_sound = excluded.rotation_sound,
                     ghost = excluded.ghost,
                     grid_style = excluded.grid_style,
+                    ref_hz = excluded.ref_hz,
                     profile_version = excluded.profile_version",
                 params![
                     config.gravity_ms,
@@ -155,6 +158,7 @@ impl SqliteStorage {
                     config.rotation_sound,
                     config.ghost,
                     config.grid_style,
+                    config.ref_hz,
                 ],
             )
             .map_err(to_io_err)?;
@@ -210,7 +214,37 @@ impl SqliteStorage {
         Ok(scores)
     }
 
+    pub fn load_player_name(&self) -> io::Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT value FROM profile WHERE key = 'player_name'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(to_io_err)
+    }
+
+    pub fn save_player_name(&self, name: &str) -> io::Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO profile (key, value) VALUES ('player_name', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [name],
+            )
+            .map_err(to_io_err)?;
+        Ok(())
+    }
+
     fn init(&self) -> io::Result<()> {
+        self.conn
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS profile (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );",
+            )
+            .map_err(to_io_err)?;
         self.conn
             .execute_batch(
                 "CREATE TABLE IF NOT EXISTS config (
@@ -236,6 +270,7 @@ impl SqliteStorage {
                     rotation_sound INTEGER NOT NULL DEFAULT 0,
                     ghost INTEGER NOT NULL DEFAULT 1,
                     grid_style INTEGER NOT NULL DEFAULT 1,
+                    ref_hz INTEGER NOT NULL DEFAULT 60,
                     profile_version INTEGER NOT NULL DEFAULT 2
                 );
                 CREATE TABLE IF NOT EXISTS high_scores (
@@ -263,6 +298,7 @@ impl SqliteStorage {
             ("rotation_sound", "INTEGER NOT NULL DEFAULT 0"),
             ("ghost", "INTEGER NOT NULL DEFAULT 1"),
             ("grid_style", "INTEGER NOT NULL DEFAULT 1"),
+            ("ref_hz", "INTEGER NOT NULL DEFAULT 60"),
             ("profile_version", "INTEGER NOT NULL DEFAULT 1"),
         ] {
             if !columns.iter().any(|column| column == name) {

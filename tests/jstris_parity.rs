@@ -38,6 +38,7 @@ fn jstris_default_config_matches_verified_profile() {
     assert!(!cfg.rotation_sound);
     assert!(cfg.ghost);
     assert_eq!(cfg.grid_style, 1);
+    assert_eq!(cfg.ref_hz, 60);
     assert_eq!(VISIBLE_HEIGHT, 20);
     assert_eq!(BOARD_WIDTH, 10);
 }

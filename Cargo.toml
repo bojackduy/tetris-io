@@ -24,3 +24,6 @@ rodio = { version = "0.23.0", default-features = false, features = [
 ] }
 rand = "0.8"
 rusqlite = { version = "0.31", features = ["bundled"] }
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+serde_json = "1.0.154"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

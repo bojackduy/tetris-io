@@ -5,10 +5,12 @@ use std::time::{Duration, Instant};
 
 use crate::adapters::audio::{Audio, SoundCue};
 use crate::adapters::input::{InputConfig, InputState, KeyBindings, keycode_label};
-use crate::adapters::net::{NetClient, NetLobby, NetMessage};
+use crate::adapters::net::parse_endpoint;
+use crate::adapters::net::wire::{NAME_MAX_CHARS, clean_name};
 use crate::adapters::render::{
-    RenderContext, render_game, render_game_over, render_game_over_custom, render_info_screen,
-    render_menu, render_pause, render_settings,
+    OpponentSlot, RenderContext, ResultsView, VersusView, render_game, render_game_over,
+    render_info_screen, render_menu, render_pause, render_settings, render_versus,
+    render_versus_results,
 };
 use crate::domain::command::Command;
 use crate::domain::events::Event as GameEvent;
@@ -29,23 +31,21 @@ use ratatui::backend::CrosstermBackend;
 
 use crate::app::config::AppConfig;
 use crate::app::storage::{HighScore, Storage};
+use crate::app::versus::{NetGame, NetRoom, RoomEvent};
 use crate::application::flow::{
-    GAME_OVER_ITEMS, GameMode, MENU_BLITZ, MENU_CHEESE, MENU_FORTY_LINES,
-    NET_HANDSHAKE_TIMEOUT_SECS, NET_OVER_ITEMS, NetOutcome, PAUSE_ITEMS, SETTINGS_ITEMS, Screen,
-    SettingItem, clamp_u64, format_time_mmss, menu_items,
+    GAME_OVER_ITEMS, GameMode, MENU_BLITZ, MENU_CHEESE, MENU_FORTY_LINES, NET_OVER_ITEMS,
+    PAUSE_ITEMS, SETTINGS_ITEMS, Screen, SettingItem, clamp_u64, format_time_mmss, menu_items,
 };
-use crate::application::gameplay::{
-    SinglePlayerStep, advance_sim_state, advance_single_player, compute_net_outcome, frame_dt_ms,
-};
+use crate::application::gameplay::{SinglePlayerStep, advance_single_player, frame_dt_ms};
 use crate::application::model::AppState;
 use crate::application::reducer::{
     GameOverIntent, JoinInputIntent, MenuIntent, NameEntryIntent, NetOverIntent, PauseIntent,
-    SettingsIntent, UiKey, reduce_cancel_input, reduce_game_over_input, reduce_join_input,
-    reduce_menu_input, reduce_name_entry_input, reduce_net_over_input, reduce_paused_input,
-    reduce_settings_input, reduce_simple_back_input,
+    SettingsIntent, UiKey, reduce_game_over_input, reduce_join_input, reduce_menu_input,
+    reduce_name_entry_input, reduce_net_over_input, reduce_paused_input, reduce_settings_input,
+    reduce_simple_back_input,
 };
 use crate::application::service::{build_pending_score, resolve_player_name};
-use crate::application::session::{GameSessionState, NetSessionState};
+use crate::application::session::GameSessionState;
 
 struct GameSession {
     session: GameSessionState,
@@ -62,6 +62,7 @@ impl GameSession {
                     das_ms: config.das_ms,
                     arr_ms: config.arr_ms,
                     dcd_ms: config.dcd_ms,
+                    frame_hz: config.ref_hz,
                 },
                 config.key_bindings,
             ),
@@ -83,55 +84,13 @@ impl DerefMut for GameSession {
     }
 }
 
-struct NetSession {
-    session: NetSessionState,
-    input: InputState,
-    net: NetClient,
-}
-
-struct NetPending {
-    client: NetClient,
-    since: Instant,
-}
-
-impl NetSession {
-    fn new(config: &AppConfig, seed: u64, net: NetClient) -> Self {
-        let input_cfg = InputConfig {
-            das_ms: config.das_ms,
-            arr_ms: config.arr_ms,
-            dcd_ms: config.dcd_ms,
-        };
-        let input = InputState::new(input_cfg, config.key_bindings);
-        Self {
-            session: NetSessionState::new(seed),
-            input,
-            net,
-        }
-    }
-}
-
-impl Deref for NetSession {
-    type Target = NetSessionState;
-
-    fn deref(&self) -> &Self::Target {
-        &self.session
-    }
-}
-
-impl DerefMut for NetSession {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.session
-    }
-}
-
 struct App {
     storage: Storage,
     config: AppConfig,
     session: GameSession,
-    net_lobby: Option<NetLobby>,
-    net_host_pending: Option<NetPending>,
-    net_pending: Option<NetClient>,
-    net_session: Option<NetSession>,
+    /// The multiplayer room this player is in, if any.
+    net: Option<NetRoom>,
+    player_name: String,
     state: AppState,
     high_scores: Vec<HighScore>,
 }
@@ -147,14 +106,19 @@ impl App {
             }
         };
         let session = GameSession::new(&config, GameMode::Endless);
+        let player_name = storage
+            .load_player_name()
+            .ok()
+            .flatten()
+            .map(|name| clean_name(&name))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "Player".to_string());
         Ok(Self {
             storage,
             config,
             session,
-            net_lobby: None,
-            net_host_pending: None,
-            net_pending: None,
-            net_session: None,
+            net: None,
+            player_name,
             state: AppState::default(),
             high_scores: Vec::new(),
         })
@@ -224,6 +188,8 @@ pub fn run() -> io::Result<()> {
         stdout.execute(PushKeyboardEnhancementFlags(
             KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                 | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                // Without this, Shift+; arrives as ';' + SHIFT instead of ':'.
+                | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
                 | KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES,
         ))?;
     }
@@ -237,13 +203,14 @@ pub fn run() -> io::Result<()> {
     let mut app = App::new(storage)?;
     if let Some(logger) = trace.as_mut() {
         logger.log(&format!(
-            "startup TERM={:?} TERM_PROGRAM={:?} TERM_PROGRAM_VERSION={:?} kitty_supported={} cfg(das={},arr={},dcd={},sd={},lock={},reset={})",
+            "startup TERM={:?} TERM_PROGRAM={:?} TERM_PROGRAM_VERSION={:?} kitty_supported={} cfg(das={},arr={},hz={},dcd={},sd={},lock={},reset={})",
             std::env::var("TERM").ok(),
             std::env::var("TERM_PROGRAM").ok(),
             std::env::var("TERM_PROGRAM_VERSION").ok(),
             kitty_supported,
             app.config.das_ms,
             app.config.arr_ms,
+            app.config.ref_hz,
             app.config.dcd_ms,
             app.config.soft_drop_factor,
             app.config.lock_delay_ms,
@@ -264,8 +231,8 @@ pub fn run() -> io::Result<()> {
         let now = Instant::now();
         if observed_release {
             app.session.input.set_enhanced_input(true);
-            if let Some(net) = app.net_session.as_mut() {
-                net.input.set_enhanced_input(true);
+            if let Some(game) = app.net.as_mut().and_then(|room| room.game.as_mut()) {
+                game.input.set_enhanced_input(true);
             }
         }
 
@@ -299,8 +266,8 @@ pub fn run() -> io::Result<()> {
                     app.session.pause(now);
                     app.screen = Screen::Paused { selected: 0 };
                 }
-                if let Some(net) = app.net_session.as_mut() {
-                    net.input.clear_motion();
+                if let Some(game) = app.net.as_mut().and_then(|room| room.game.as_mut()) {
+                    game.input.clear_motion();
                 }
                 commands.clear();
                 continue;
@@ -335,10 +302,8 @@ pub fn run() -> io::Result<()> {
                 storage,
                 config,
                 session,
-                net_lobby,
-                net_host_pending,
-                net_pending,
-                net_session,
+                net,
+                player_name,
                 high_scores,
                 state,
             } = &mut app;
@@ -373,20 +338,22 @@ pub fn run() -> io::Result<()> {
                     session.input.handle_event(ev, now, &mut commands);
                 }
                 Screen::NetPlaying => {
-                    if let Some(net) = net_session.as_mut() {
-                        if let CrosstermEvent::Key(key) = ev
-                            && matches!(key.kind, KeyEventKind::Press)
-                            && matches!(key.code, KeyCode::Esc)
-                        {
-                            net.input.clear_motion();
-                            *net_session = None;
-                            *screen = Screen::Menu { selected: 0 };
-                            continue;
-                        }
+                    // No pause in a live round (as in Jstris): Esc leaves the room.
+                    if let CrosstermEvent::Key(key) = ev
+                        && matches!(key.kind, KeyEventKind::Press)
+                        && matches!(key.code, KeyCode::Esc)
+                    {
+                        *net = None;
+                        *screen = Screen::Menu { selected: 0 };
+                        continue;
+                    }
+                    if let Some(game) = net.as_mut().and_then(|room| room.game.as_mut())
+                        && !game.finished()
+                    {
                         if observed_release {
-                            net.input.set_enhanced_input(true);
+                            game.input.set_enhanced_input(true);
                         }
-                        net.input.handle_event(ev, now, &mut commands);
+                        game.input.handle_event(ev, now, &mut commands);
                     }
                 }
                 Screen::Menu { selected } => {
@@ -404,35 +371,27 @@ pub fn run() -> io::Result<()> {
                         match intent {
                             MenuIntent::None => {}
                             MenuIntent::StartMode(mode) => {
-                                *net_lobby = None;
-                                *net_host_pending = None;
-                                *net_pending = None;
-                                *net_session = None;
+                                *net = None;
                                 *session = GameSession::new(config, mode);
                                 *screen = Screen::Playing;
                                 audio.play(SoundCue::Start, config.sound_volume);
                             }
                             MenuIntent::Host => {
-                                *net_host_pending = None;
-                                *net_pending = None;
-                                *net_session = None;
                                 *join_error = None;
-                                match NetLobby::bind_any() {
-                                    Ok(lobby) => {
-                                        *net_lobby = Some(lobby);
-                                        *screen = Screen::NetHostWait;
+                                match NetRoom::host(player_name) {
+                                    Ok(room) => {
+                                        *net = Some(room);
+                                        *screen = Screen::NetLobby { renaming: false };
                                     }
                                     Err(err) => {
-                                        *join_error = Some(format!("Host error: {}", err));
+                                        *net = None;
+                                        *join_error = Some(format!("Host error: {err}"));
                                         *screen = Screen::NetJoinInput;
                                     }
                                 }
                             }
                             MenuIntent::Join => {
-                                *net_lobby = None;
-                                *net_host_pending = None;
-                                *net_pending = None;
-                                *net_session = None;
+                                *net = None;
                                 join_input.clear();
                                 *join_error = None;
                                 *screen = Screen::NetJoinInput;
@@ -548,16 +507,6 @@ pub fn run() -> io::Result<()> {
                         *screen = Screen::Menu { selected: 0 };
                     }
                 }
-                Screen::NetHostWait => {
-                    if let CrosstermEvent::Key(key) = ev
-                        && matches!(key.kind, KeyEventKind::Press)
-                        && reduce_cancel_input(to_ui_key(key.code))
-                    {
-                        *net_lobby = None;
-                        *net_host_pending = None;
-                        *screen = Screen::Menu { selected: 0 };
-                    }
-                }
                 Screen::NetJoinInput => {
                     if let CrosstermEvent::Key(key) = ev
                         && matches!(key.kind, KeyEventKind::Press)
@@ -567,35 +516,71 @@ pub fn run() -> io::Result<()> {
                             JoinInputIntent::BackToMenu => {
                                 *screen = Screen::Menu { selected: 0 };
                             }
-                            JoinInputIntent::Connect => {
-                                match NetClient::connect(join_input.trim()) {
-                                    Ok(mut client) => match client.send_ready() {
-                                        Ok(()) => {
-                                            *net_pending = Some(client);
-                                            *screen = Screen::NetJoinWait;
-                                        }
-                                        Err(err) => {
-                                            *join_error = Some(format!("Ready error: {}", err));
-                                        }
-                                    },
-                                    Err(err) => {
-                                        *join_error = Some(format!("Connect error: {}", err));
-                                    }
+                            JoinInputIntent::Connect => match parse_endpoint(join_input) {
+                                Ok(endpoint) => {
+                                    let address = join_input.trim().to_string();
+                                    *net = Some(NetRoom::join(endpoint, address, player_name));
+                                    *screen = Screen::NetLobby { renaming: false };
                                 }
-                            }
+                                Err(err) => *join_error = Some(err),
+                            },
                         }
                     }
                 }
-                Screen::NetJoinWait => {
-                    if let CrosstermEvent::Key(key) = ev
-                        && matches!(key.kind, KeyEventKind::Press)
-                        && reduce_cancel_input(to_ui_key(key.code))
-                    {
-                        *net_pending = None;
-                        *screen = Screen::Menu { selected: 0 };
+                Screen::NetLobby { renaming } => {
+                    let CrosstermEvent::Key(key) = ev else {
+                        continue;
+                    };
+                    if !matches!(key.kind, KeyEventKind::Press) {
+                        continue;
+                    }
+                    if *renaming {
+                        match key.code {
+                            KeyCode::Enter => {
+                                let name = clean_name(name_input);
+                                if !name.is_empty() {
+                                    let _ = storage.save_player_name(&name);
+                                    if let Some(room) = net.as_mut() {
+                                        room.rename(&name);
+                                    }
+                                    *player_name = name;
+                                }
+                                *renaming = false;
+                            }
+                            KeyCode::Esc => *renaming = false,
+                            KeyCode::Backspace => {
+                                name_input.pop();
+                            }
+                            KeyCode::Char(c)
+                                if !c.is_control()
+                                    && name_input.chars().count() < NAME_MAX_CHARS =>
+                            {
+                                name_input.push(c);
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        match key.code {
+                            KeyCode::Esc => {
+                                *net = None;
+                                *screen = Screen::Menu { selected: 0 };
+                            }
+                            KeyCode::Enter => {
+                                if let Some(room) = net.as_ref()
+                                    && room.is_host()
+                                {
+                                    room.request_start();
+                                }
+                            }
+                            KeyCode::Char('n' | 'N') => {
+                                name_input.clone_from(player_name);
+                                *renaming = true;
+                            }
+                            _ => {}
+                        }
                     }
                 }
-                Screen::NetOver { selected, .. } => {
+                Screen::NetOver { selected } => {
                     if let CrosstermEvent::Key(key) = ev {
                         if !is_press_or_repeat(key.kind) {
                             continue;
@@ -606,11 +591,13 @@ pub fn run() -> io::Result<()> {
                             NET_OVER_ITEMS.len(),
                         ) {
                             NetOverIntent::None => {}
-                            NetOverIntent::Menu => {
-                                *net_session = None;
+                            NetOverIntent::Lobby => {
+                                *screen = Screen::NetLobby { renaming: false };
+                            }
+                            NetOverIntent::Leave => {
+                                *net = None;
                                 *screen = Screen::Menu { selected: 0 };
                             }
-                            NetOverIntent::Quit => *exit = true,
                         }
                     }
                 }
@@ -737,156 +724,62 @@ pub fn run() -> io::Result<()> {
             }
         }
 
-        if matches!(app.screen, Screen::NetHostWait) {
-            if app.net_host_pending.is_none()
-                && let Some(lobby) = app.net_lobby.as_ref()
-                && let Some(stream) = lobby.try_accept()?
+        {
+            let App {
+                net, config, state, ..
+            } = &mut app;
+            let mut closed = None;
+            if let Some(room) = net.as_mut() {
+                for event in room.poll(config, now) {
+                    dirty = true;
+                    match event {
+                        RoomEvent::RoundStarted => {
+                            commands.clear();
+                            state.screen = Screen::NetPlaying;
+                            audio.play(SoundCue::Start, config.sound_volume);
+                        }
+                        RoomEvent::RoundEnded => {
+                            if matches!(state.screen, Screen::NetPlaying) {
+                                state.screen = Screen::NetOver { selected: 0 };
+                            }
+                        }
+                        RoomEvent::Closed(reason) => closed = Some(reason),
+                        RoomEvent::Changed => {}
+                    }
+                }
+            }
+            if let Some(reason) = closed {
+                *net = None;
+                state.join_error = Some(reason);
+                state.screen = Screen::NetJoinInput;
+            }
+
+            if matches!(state.screen, Screen::NetPlaying)
+                && let Some(room) = net.as_mut()
             {
-                let client = NetClient::from_stream(stream)?;
-                app.net_host_pending = Some(NetPending { client, since: now });
-            }
-
-            let mut ready = false;
-            let mut disconnected = false;
-            let mut timed_out = false;
-            if let Some(pending) = app.net_host_pending.as_mut() {
-                while let Some(msg) = pending.client.try_recv() {
-                    match msg {
-                        NetMessage::Ready => {
-                            ready = true;
+                let mut before_active = None;
+                if let Some(game) = room.game.as_mut().filter(|game| !game.finished()) {
+                    let manual_finesse = count_finesse_inputs(&commands);
+                    if manual_finesse > 0 {
+                        game.session.state.add_finesse_inputs(manual_finesse);
+                    }
+                    game.input.repeat_commands(now, &mut commands);
+                    before_active = Some(game.session.state.active);
+                }
+                if commands.iter().any(|c| matches!(c, Command::Quit)) {
+                    *net = None;
+                    state.screen = Screen::Menu { selected: 0 };
+                    continue;
+                }
+                if before_active.is_some() {
+                    let events = room.step_game(config, &commands, now);
+                    if let Some(game) = room.game.as_ref() {
+                        if !events.is_empty() || Some(game.session.state.active) != before_active {
+                            dirty = true;
                         }
-                        NetMessage::Disconnect => {
-                            disconnected = true;
-                            break;
-                        }
-                        _ => {}
+                        play_events(&audio, config, &events, &game.session.state);
                     }
                 }
-                timed_out =
-                    now.duration_since(pending.since).as_secs() >= NET_HANDSHAKE_TIMEOUT_SECS;
-            }
-
-            if disconnected || timed_out {
-                app.net_host_pending = None;
-            } else if ready && let Some(mut pending) = app.net_host_pending.take() {
-                let seed = random_seed();
-                let _ = pending.client.send_start(seed);
-                app.net_session = Some(NetSession::new(&app.config, seed, pending.client));
-                app.net_lobby = None;
-                app.screen = Screen::NetPlaying;
-            }
-        }
-
-        if matches!(app.screen, Screen::NetJoinWait) {
-            let mut seed = None;
-            let mut disconnected = false;
-            if let Some(pending) = app.net_pending.as_mut() {
-                while let Some(msg) = pending.try_recv() {
-                    match msg {
-                        NetMessage::Start(start_seed) => {
-                            seed = Some(start_seed);
-                        }
-                        NetMessage::Disconnect => {
-                            disconnected = true;
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            if disconnected {
-                app.net_pending = None;
-                app.join_error = Some("Disconnected before start".to_string());
-                app.screen = Screen::NetJoinInput;
-            } else if let Some(start_seed) = seed
-                && let Some(pending) = app.net_pending.take()
-            {
-                app.net_session = Some(NetSession::new(&app.config, start_seed, pending));
-                app.join_error = None;
-                app.screen = Screen::NetPlaying;
-            }
-        }
-
-        if matches!(app.screen, Screen::NetPlaying) {
-            let Some(net_session) = app.net_session.as_mut() else {
-                app.screen = Screen::Menu { selected: 0 };
-                continue;
-            };
-
-            let manual_finesse = count_finesse_inputs(&commands);
-            if manual_finesse > 0 {
-                net_session.state.add_finesse_inputs(manual_finesse);
-            }
-            net_session.input.repeat_commands(now, &mut commands);
-
-            if commands.iter().any(|c| matches!(c, Command::Quit)) {
-                let _ = net_session.net.send_over();
-                net_session.input.clear_motion();
-                app.net_session = None;
-                app.screen = Screen::Menu { selected: 0 };
-                continue;
-            }
-
-            let dt_ms = frame_dt_ms(&mut net_session.last_frame, now, 50);
-
-            let rules_cfg = RulesConfig {
-                gravity_ms: app.config.gravity_ms,
-                soft_drop_factor: app.config.soft_drop_factor,
-                lock_delay_ms: app.config.lock_delay_ms,
-                lock_reset_limit: app.config.lock_reset_limit,
-            };
-
-            let soft_drop_active = net_session.input.soft_drop_active();
-            let before_active = net_session.state.active;
-            let events = advance_sim_state(
-                &mut net_session.state,
-                rules_cfg,
-                dt_ms,
-                &commands,
-                soft_drop_active,
-            );
-            if !events.is_empty() || net_session.state.active != before_active {
-                dirty = true;
-            }
-            play_events(&audio, &app.config, &events, &net_session.state);
-
-            for event in &events {
-                match event {
-                    GameEvent::OutgoingGarbage(lines) => {
-                        let _ = net_session.net.send_garbage(*lines);
-                    }
-                    GameEvent::GameOver => {
-                        let _ = net_session.net.send_over();
-                    }
-                    _ => {}
-                }
-            }
-
-            while let Some(msg) = net_session.net.try_recv() {
-                match msg {
-                    NetMessage::Garbage(lines) => {
-                        net_session.state.receive_garbage(lines);
-                    }
-                    NetMessage::Over => {
-                        net_session.remote_over = true;
-                    }
-                    NetMessage::Disconnect => {
-                        net_session.remote_over = true;
-                        net_session.remote_disconnect = true;
-                    }
-                    _ => {}
-                }
-            }
-
-            if let Some(outcome) = compute_net_outcome(
-                net_session.state.game_over,
-                net_session.remote_over,
-                net_session.remote_disconnect,
-            ) {
-                app.screen = Screen::NetOver {
-                    selected: 0,
-                    outcome,
-                };
             }
         }
 
@@ -974,59 +867,56 @@ pub fn run() -> io::Result<()> {
                 let lines = high_score_lines(&app.high_scores);
                 render_info_screen(f, "HIGH SCORES", &lines, "Esc: back");
             }
-            Screen::NetHostWait => {
-                let port = app.net_lobby.as_ref().map(|l| l.port).unwrap_or(0);
-                let status = if app.net_host_pending.is_some() {
-                    "Client connected. Waiting for ready..."
-                } else {
-                    "Waiting for connection..."
-                };
-                let lines = vec![
-                    status.to_string(),
-                    format!("Listening on 0.0.0.0:{}", port),
-                    "Connect using the host LAN IP".to_string(),
-                ];
-                render_info_screen(f, "HOST MULTIPLAYER", &lines, "Esc: cancel");
-            }
             Screen::NetJoinInput => {
-                let mut lines = vec!["Enter host:port".to_string(), app.join_input.clone()];
+                let mut lines = vec![
+                    "Enter host:port, or the room's http(s) URL".to_string(),
+                    app.join_input.clone(),
+                ];
                 if let Some(err) = &app.join_error {
                     lines.push(String::new());
                     lines.push(err.clone());
                 }
                 render_info_screen(f, "JOIN MULTIPLAYER", &lines, "Enter: connect   Esc: back");
             }
-            Screen::NetJoinWait => {
-                let lines = vec![
-                    "Connecting...".to_string(),
-                    "Waiting for host...".to_string(),
-                ];
-                render_info_screen(f, "JOIN MULTIPLAYER", &lines, "Esc: cancel");
-            }
-            Screen::NetPlaying => {
-                if let Some(net_session) = &app.net_session {
-                    render_game(
-                        f,
-                        &net_session.state,
-                        net_render_ctx(&app.config, net_session, now),
-                    );
+            Screen::NetLobby { renaming } => {
+                if let Some(room) = &app.net {
+                    let (lines, footer) = lobby_lines(room, renaming, &app.name_input);
+                    render_info_screen(f, "MULTIPLAYER ROOM", &lines, footer);
                 }
             }
-            Screen::NetOver { selected, outcome } => {
-                if let Some(net_session) = &app.net_session {
-                    let title = match outcome {
-                        NetOutcome::Win => "YOU WIN",
-                        NetOutcome::Lose => "YOU LOSE",
-                        NetOutcome::Draw => "DRAW",
-                        NetOutcome::Disconnect => "DISCONNECTED",
+            Screen::NetPlaying => {
+                if let Some(room) = &app.net
+                    && let Some(game) = &room.game
+                {
+                    let slots = opponent_slots(room, game);
+                    let view = VersusView {
+                        slots: &slots,
+                        place: room.me().map_or(0, |me| me.place),
                     };
-                    render_game_over_custom(
+                    let ctx = net_render_ctx(&app.config, game, now);
+                    render_versus(f, &game.session.state, ctx, view);
+                }
+            }
+            Screen::NetOver { selected } => {
+                if let Some(room) = &app.net
+                    && let Some(game) = &room.game
+                {
+                    let slots = opponent_slots(room, game);
+                    let view = VersusView {
+                        slots: &slots,
+                        place: 0,
+                    };
+                    render_versus_results(
                         f,
-                        &net_session.state,
-                        net_render_ctx(&app.config, net_session, now),
-                        selected,
-                        title,
-                        &NET_OVER_ITEMS,
+                        &game.session.state,
+                        net_render_ctx(&app.config, game, now),
+                        view,
+                        ResultsView {
+                            results: &room.results,
+                            my_cid: room.my_cid,
+                            selected,
+                            items: &NET_OVER_ITEMS,
+                        },
                     );
                 }
             }
@@ -1081,18 +971,90 @@ fn single_render_ctx(app: &App, now: Instant) -> RenderContext {
     }
 }
 
-fn net_render_ctx(config: &AppConfig, net_session: &NetSession, now: Instant) -> RenderContext {
+fn net_render_ctx(config: &AppConfig, game: &NetGame, now: Instant) -> RenderContext {
     RenderContext {
-        time_ms: net_session.elapsed_ms(now),
+        time_ms: game.session.elapsed_ms(now),
         time_label: "Time",
-        enhanced_input: net_session.input.enhanced_input_active(),
+        enhanced_input: game.input.enhanced_input_active(),
         ghost: config.ghost,
         grid_style: config.grid_style,
-        key_presses: net_session.input.key_presses(),
+        key_presses: game.input.key_presses(),
         lock_delay_ms: config.lock_delay_ms,
         mode_label: "VERSUS",
         lines_target: None,
     }
+}
+
+fn opponent_slots<'a>(room: &'a NetRoom, game: &NetGame) -> Vec<OpponentSlot<'a>> {
+    room.opponents()
+        .map(|member| OpponentSlot {
+            name: &member.name,
+            matrix: member.matrix.as_ref(),
+            red_bar: member.red_bar,
+            playing: member.playing,
+            place: member.place,
+            targeted: !game.finished() && member.cid == game.target,
+        })
+        .collect()
+}
+
+fn lobby_lines(room: &NetRoom, renaming: bool, name_input: &str) -> (Vec<String>, &'static str) {
+    if !room.connected {
+        return (
+            vec![format!("Connecting to {} ...", room.address)],
+            "Esc: cancel",
+        );
+    }
+    let mut lines = Vec::new();
+    match room.hosted_port() {
+        Some(port) => {
+            lines.push(format!("Hosting on port {port}. Others join with:"));
+            lines.push(format!("  LAN       {}", room.address));
+            lines.push(format!("  Internet  the https URL of `ngrok http {port}`"));
+        }
+        None => lines.push(format!("Joined {}", room.address)),
+    }
+    lines.push(String::new());
+    lines.push(format!(
+        "Players {}/{}",
+        room.members.len(),
+        room.conf.max_players
+    ));
+    for member in &room.members {
+        lines.push(format!(
+            " {} {:<15} {:>2} wins{}",
+            if member.cid == room.host { "★" } else { " " },
+            member.name,
+            member.wins,
+            if member.cid == room.my_cid {
+                "  (you)"
+            } else {
+                ""
+            },
+        ));
+    }
+    if room.round_running {
+        lines.push(String::new());
+        lines.push("Round in progress - you join the next one".to_string());
+    } else if let Some(winner) = room.results.first() {
+        lines.push(String::new());
+        lines.push(format!("Last round won by {}", winner.name));
+    }
+    if let Some(notice) = &room.notice {
+        lines.push(String::new());
+        lines.push(notice.clone());
+    }
+    if renaming {
+        lines.push(String::new());
+        lines.push(format!("New name: {name_input}_"));
+        return (lines, "Enter: save   Esc: cancel");
+    }
+    let footer = if room.is_host() {
+        "Enter: start round   N: rename   Esc: close room"
+    } else {
+        "Waiting for the host   N: rename   Esc: leave"
+    };
+    (lines, footer)
 }
 
 fn count_finesse_inputs(commands: &[Command]) -> u32 {
@@ -1181,6 +1143,10 @@ fn settings_lines(config: &AppConfig) -> Vec<String> {
         .map(|item| match item {
             SettingItem::Das => format!("{}: {}", item.label(), config.das_ms),
             SettingItem::Arr => format!("{}: {}", item.label(), config.arr_ms),
+            SettingItem::RefHz => match config.ref_hz {
+                0 => format!("{}: Off (exact ms)", item.label()),
+                hz => format!("{}: {hz} Hz", item.label()),
+            },
             SettingItem::Dcd => format!("{}: {}", item.label(), config.dcd_ms),
             SettingItem::SoftDropSpeed => format!("{}: {}", item.label(), config.soft_drop_label()),
             SettingItem::SoundVolume => format!("{}: {}", item.label(), config.sound_volume),
@@ -1252,6 +1218,15 @@ fn adjust_setting(config: &mut AppConfig, item: SettingItem, direction: i32) {
     match item {
         SettingItem::Das => config.das_ms = clamp_u64(config.das_ms, delta * 5, 0, 1000),
         SettingItem::Arr => config.arr_ms = clamp_u64(config.arr_ms, delta, 0, 200),
+        SettingItem::RefHz => {
+            let rates = [0, 60, 75, 120, 144, 165, 240];
+            let current = rates
+                .iter()
+                .position(|rate| *rate == config.ref_hz)
+                .unwrap_or(1);
+            config.ref_hz =
+                rates[(current as i32 + direction).rem_euclid(rates.len() as i32) as usize];
+        }
         SettingItem::Dcd => config.dcd_ms = clamp_u64(config.dcd_ms, delta * 5, 0, 500),
         SettingItem::SoftDropSpeed => {
             let rates = [20, 60, 120, 180, 0];
