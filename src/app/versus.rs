@@ -11,6 +11,7 @@ use crate::adapters::net::wire::{COLS, PROTOCOL_VERSION, ROWS, clean_name};
 use crate::adapters::net::{
     ClientMsg, Endpoint, Matrix, NetClient, NetEvent, ResultRow, RoomConf, RoomServer, ServerMsg,
 };
+use crate::app::bot::{Bot, BotLevel};
 use crate::app::config::AppConfig;
 use crate::application::gameplay::{advance_sim_state, frame_dt_ms};
 use crate::application::model::VersionGap;
@@ -98,6 +99,11 @@ pub struct NetRoom {
     pub results: Vec<ResultRow>,
     pub notice: Option<String>,
     pub game: Option<NetGame>,
+    /// Computer players this host added; they leave when dropped.
+    bots: Vec<Bot>,
+    bots_added: u32,
+    /// The level the next bot gets.
+    pub bot_level: BotLevel,
     name: String,
 }
 
@@ -180,11 +186,39 @@ impl NetRoom {
             results: Vec::new(),
             notice: None,
             game: None,
+            bots: Vec::new(),
+            bots_added: 0,
+            bot_level: BotLevel::Normal,
             name: name.to_string(),
         }
     }
 
     /// Port the room listens on when this player hosts it.
+    /// Adds a computer player at the current level. Only the host's room can,
+    /// and only while there is a free place.
+    pub fn add_bot(&mut self, config: &AppConfig) -> bool {
+        let Some(port) = self.hosted_port() else {
+            return false;
+        };
+        if self.members.len() + 1 > self.conf.max_players || self.round_running {
+            return false;
+        }
+        self.bots_added += 1;
+        let name = format!("{} bot {}", self.bot_level.label(), self.bots_added);
+        self.bots
+            .push(Bot::spawn(port, name, self.bot_level, *config));
+        true
+    }
+
+    /// Takes the bot added last out of the room.
+    pub fn remove_bot(&mut self) -> bool {
+        self.bots.pop().is_some()
+    }
+
+    pub fn bot_count(&self) -> usize {
+        self.bots.len()
+    }
+
     pub fn hosted_port(&self) -> Option<u16> {
         self.server.as_ref().map(|server| server.port)
     }

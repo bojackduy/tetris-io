@@ -6,7 +6,7 @@ use rand::{RngExt, SeedableRng};
 use super::board::{BOARD_HEIGHT, BOARD_WIDTH, Board, DEADLINE_Y, PLAY_HEIGHT};
 use super::garbage::{GarbageChunk, GarbageConfig, GarbageQueue};
 use super::piece::{Piece, PieceType, Rotation};
-use super::rng::{BagRng, PieceRng};
+use super::rng::{BagRng, OwnRng, PieceRng};
 
 const SPAWN_X: i32 = 3;
 // Verified in Jstris getBlockSets(): I cells sit on row VISIBLE_START_Y (y=1),
@@ -32,7 +32,9 @@ pub struct LockRecord {
     pub garbage_rows: u32,
 }
 
-#[derive(Debug)]
+/// A clone is for trying a move out: same field, piece and queue, but its own
+/// random generators (see [`OwnRng`]), so later pieces and garbage holes differ.
+#[derive(Debug, Clone)]
 pub struct GameState {
     pub board: Board,
     pub active: Piece,
@@ -40,7 +42,7 @@ pub struct GameState {
     pub hold_used: bool,
     pub queue: VecDeque<PieceType>,
     pub rng: BagRng,
-    pub garbage_rng: StdRng,
+    pub garbage_rng: OwnRng,
     pub garbage_queue: GarbageQueue,
     pub garbage_config: GarbageConfig,
     pub pieces_placed: u32,
@@ -80,7 +82,7 @@ pub struct GameState {
 impl GameState {
     pub fn new(seed: u64) -> Self {
         let mut rng = BagRng::new(seed);
-        let garbage_rng = StdRng::seed_from_u64(seed ^ 0xD1B54A32D192ED03);
+        let garbage_rng = OwnRng(StdRng::seed_from_u64(seed ^ 0xD1B54A32D192ED03));
         let mut queue = VecDeque::new();
         for _ in 0..6 {
             queue.push_back(rng.next_piece());
@@ -228,7 +230,7 @@ impl GameState {
         if lines == 0 {
             return;
         }
-        let hole = self.garbage_rng.random_range(0..BOARD_WIDTH);
+        let hole = self.garbage_rng.0.random_range(0..BOARD_WIDTH);
         self.garbage_queue.push(GarbageChunk {
             lines,
             hole,

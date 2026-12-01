@@ -20,6 +20,11 @@ shows could be checked.
    field starts with the one you used last time, and `Enter` waits until it is not empty.
 3. **Lobby:** `N` renames you (kept for next time), the host presses `Enter` to start a
    round, `Esc` leaves. The host leaving closes the room.
+   The host can fill places with computer players: `B` adds a bot, `←` `→` pick its level
+   first (Easy 0.5, Normal 1, Hard 1.8, Expert 3 pieces per second), `X` removes the last
+   one. A bot joins through the room's socket like anyone else, so it follows the same
+   garbage rules and shows up in the results. All levels choose placements the same way
+   (see `src/application/bot.rs`); only the speed differs.
 4. **Round:** last player standing wins. `Esc` leaves the room; a live round cannot be
    paused. Someone who joins mid-round waits in the lobby for the next one.
 

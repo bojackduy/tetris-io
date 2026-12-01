@@ -677,6 +677,27 @@ pub fn run() -> io::Result<()> {
                                 name_input.clone_from(player_name);
                                 *renaming = true;
                             }
+                            KeyCode::Char('b' | 'B') => {
+                                if let Some(room) = net.as_mut() {
+                                    room.add_bot(config);
+                                }
+                            }
+                            KeyCode::Char('x' | 'X') => {
+                                if let Some(room) = net.as_mut() {
+                                    room.remove_bot();
+                                }
+                            }
+                            KeyCode::Left
+                            | KeyCode::Right
+                            | KeyCode::Char('h' | 'H' | 'l' | 'L') => {
+                                if let Some(room) = net.as_mut() {
+                                    let up = matches!(
+                                        key.code,
+                                        KeyCode::Right | KeyCode::Char('l' | 'L')
+                                    );
+                                    room.bot_level = room.bot_level.stepped(up);
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -1094,6 +1115,8 @@ pub fn run() -> io::Result<()> {
                             connected: room.connected,
                             address: &room.address,
                             hosted_port: room.hosted_port(),
+                            bot_level: room.bot_level.label(),
+                            bots: room.bot_count(),
                             players: &players,
                             max_players: room.conf.max_players,
                             is_host: room.is_host(),

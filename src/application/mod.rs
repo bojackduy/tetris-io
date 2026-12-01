@@ -1,3 +1,4 @@
+pub mod bot;
 pub mod flow;
 pub mod gameplay;
 pub mod model;

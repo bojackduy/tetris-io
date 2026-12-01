@@ -669,6 +669,9 @@ pub struct LobbyView<'a> {
     pub address: &'a str,
     /// The local port, when this player hosts the room.
     pub hosted_port: Option<u16>,
+    /// The level the next bot the host adds will play at, and how many it added.
+    pub bot_level: &'a str,
+    pub bots: usize,
     pub players: &'a [LobbyPlayer<'a>],
     pub max_players: usize,
     pub is_host: bool,
@@ -689,15 +692,24 @@ fn dots(anim: ScreenAnim) -> &'static str {
 pub fn render_lobby(frame: &mut Frame, view: &LobbyView, anim: ScreenAnim) {
     let hosting = view.hosted_port.is_some();
     let color = if hosting { ACCENT_HOST } else { ACCENT_JOIN };
+    // The footer drops hints that do not fit, so a narrow terminal gets short ones.
+    let room = usize::from(frame.area().width.saturating_sub(4).min(MAX_WIDTH)).saturating_sub(20);
+    let remove = if view.bots > 0 { "  X remove" } else { "" };
+    let mut host_hints = format!(
+        "⏎ start round  B add {} bot ←→{remove}  N name  Esc close",
+        view.bot_level
+    );
+    if host_hints.chars().count() > room {
+        host_hints = format!("⏎ start round  B {} bot ←→  Esc close", view.bot_level);
+    }
     let (status, hints) = if !view.connected {
         ("CONNECTING", "Esc cancel")
     } else if view.renaming.is_some() {
         ("RENAMING", "⏎ save  Esc cancel")
+    } else if view.is_host && view.hosted_port.is_some() {
+        ("YOU ARE THE HOST", host_hints.as_str())
     } else if view.is_host {
-        (
-            "YOU ARE THE HOST",
-            "⏎ start round  N rename  Esc close room",
-        )
+        ("YOU ARE THE HOST", "⏎ start round  N rename  Esc leave")
     } else {
         ("WAITING FOR THE HOST", "N rename  Esc leave")
     };
@@ -878,7 +890,10 @@ pub fn render_lobby(frame: &mut Frame, view: &LobbyView, anim: ScreenAnim) {
                 GOLD,
             )
         } else if view.is_host && view.players.len() < 2 {
-            (format!("Waiting for players {waiting}"), color)
+            (
+                format!("Waiting for players {waiting}  or press B to play a bot"),
+                color,
+            )
         } else if view.is_host {
             ("Everyone is here? Press ⏎ to start".to_string(), color)
         } else {

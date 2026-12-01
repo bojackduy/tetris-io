@@ -43,6 +43,7 @@ A modern Tetris implementation with Jstris-style handling and rules: a determini
 - **Scoring and attack**: combos, T-Spins, back-to-back, perfect clears
 - **Keyboard controls** with DAS/ARR timing
 - **Game feel**: combo counter with a burning board, line-clear flashes and sparks, short board shakes for big moments, READY / GO, and one visual style across every screen, with Full / Calm / Off levels ([docs/EFFECTS.md](docs/EFFECTS.md))
+- **Bots**: in a hosted room, press `B` to add a computer player (four speeds), alone or with friends
 
 ## Controls
 

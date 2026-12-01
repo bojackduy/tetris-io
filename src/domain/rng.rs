@@ -10,9 +10,23 @@ pub trait PieceRng {
     fn next_piece(&mut self) -> PieceType;
 }
 
+/// A random generator that a copy of a game does not share.
+///
+/// `StdRng` cannot be cloned. A game is only copied to try a move out, where
+/// the field and the visible queue matter and later random draws do not, so
+/// the copy gets a fixed generator of its own.
 #[derive(Debug)]
+pub struct OwnRng(pub StdRng);
+
+impl Clone for OwnRng {
+    fn clone(&self) -> Self {
+        Self(StdRng::seed_from_u64(0))
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct BagRng {
-    rng: StdRng,
+    rng: OwnRng,
     bag: VecDeque<PieceType>,
 }
 
@@ -21,14 +35,17 @@ impl BagRng {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut bag = VecDeque::new();
         refill_bag(&mut rng, &mut bag);
-        Self { rng, bag }
+        Self {
+            rng: OwnRng(rng),
+            bag,
+        }
     }
 }
 
 impl PieceRng for BagRng {
     fn next_piece(&mut self) -> PieceType {
         if self.bag.is_empty() {
-            refill_bag(&mut self.rng, &mut self.bag);
+            refill_bag(&mut self.rng.0, &mut self.bag);
         }
         self.bag.pop_front().unwrap_or(PieceType::I)
     }

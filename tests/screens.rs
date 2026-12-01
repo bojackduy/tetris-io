@@ -233,6 +233,8 @@ fn lobby<'a>(players: &'a [LobbyPlayer<'a>]) -> LobbyView<'a> {
         connected: true,
         address: "192.168.1.6:7878",
         hosted_port: Some(7878),
+        bot_level: "Normal",
+        bots: 0,
         players,
         max_players: 12,
         is_host: true,
@@ -299,6 +301,7 @@ fn the_lobby_shows_players_how_to_join_and_what_happens_next() {
     assert!(!bo.contains('★') && !bo.contains("YOU"), "{bo}");
     assert!(text.contains("PLAYERS 3/12") && text.contains("Press ⏎ to start"));
     assert!(text.contains("last round: ★ Cy") && text.contains("⏎ start round"));
+    assert!(text.contains("B add Normal bot"), "the host can add a bot");
 
     // A guest sees where they are connected and who hosts.
     let guest_players = [
