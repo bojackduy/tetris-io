@@ -5,7 +5,8 @@
 
 use serde_json::{Map, Value, json};
 
-pub const PROTOCOL_VERSION: u32 = 1;
+/// 2: rounds begin with the 1.8 s READY / GO, which every client must share.
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const ROWS: usize = 20;
 pub const COLS: usize = 10;
 pub const NAME_MAX_CHARS: usize = 15;
