@@ -71,12 +71,6 @@ impl GameSessionState {
         Some(limit_ms.saturating_sub(self.elapsed_ms(now)))
     }
 
-    pub fn remaining_secs(&self, now: Instant) -> Option<u64> {
-        let limit = self.mode.time_limit_secs()?;
-        let elapsed = self.elapsed_secs(now);
-        Some(limit.saturating_sub(elapsed))
-    }
-
     pub fn pause(&mut self, now: Instant) {
         if self.paused_at.is_none() {
             self.paused_at = Some(now);

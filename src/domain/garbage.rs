@@ -1,11 +1,5 @@
 use std::collections::VecDeque;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RoundingMode {
-    Down,
-    Rng,
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct AttackTable {
     pub single: u32,
@@ -42,28 +36,16 @@ impl Default for AttackTable {
 #[derive(Debug, Clone, Copy)]
 pub struct GarbageConfig {
     pub attack: AttackTable,
-    pub combo_multiplier_step: f32,
-    pub combo_log_multiplier: f32,
-    pub rounding: RoundingMode,
     pub b2b_bonus: u32,
-    pub surge_start: u32,
     pub perfect_clear_bonus: u32,
-    pub opener_phase_pieces: u32,
-    pub opener_cancel_multiplier: u32,
 }
 
 impl Default for GarbageConfig {
     fn default() -> Self {
         Self {
             attack: AttackTable::default(),
-            combo_multiplier_step: 0.25,
-            combo_log_multiplier: 1.25,
-            rounding: RoundingMode::Down,
             b2b_bonus: 1,
-            surge_start: 4,
             perfect_clear_bonus: 10,
-            opener_phase_pieces: 14,
-            opener_cancel_multiplier: 2,
         }
     }
 }

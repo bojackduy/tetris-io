@@ -208,10 +208,6 @@ pub fn reduce_simple_back_input(key: UiKey) -> bool {
     matches!(key, UiKey::Esc | UiKey::Enter)
 }
 
-pub fn reduce_cancel_input(key: UiKey) -> bool {
-    matches!(key, UiKey::Esc)
-}
-
 pub fn reduce_settings_input(
     selected: &mut usize,
     capture: &mut Option<super::flow::SettingItem>,

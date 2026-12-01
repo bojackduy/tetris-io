@@ -6,7 +6,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph},
 };
 
-use crate::adapters::input::{KeyBindings, keycode_label};
+use crate::adapters::input::KeyBindings;
 use crate::adapters::net::{Matrix, ResultRow};
 use crate::domain::{
     board::{BOARD_WIDTH, VISIBLE_HEIGHT, VISIBLE_START_Y},
@@ -418,26 +418,6 @@ fn parse_menu_item(item: &str) -> (String, Option<String>) {
         }
     }
     (trimmed.to_string(), None)
-}
-
-#[allow(dead_code)]
-fn movement_help_rows(bindings: KeyBindings) -> Vec<(String, String)> {
-    vec![
-        ("Move Left".to_string(), keycode_label(bindings.move_left)),
-        ("Move Right".to_string(), keycode_label(bindings.move_right)),
-        ("Soft Drop".to_string(), keycode_label(bindings.soft_drop)),
-        ("Hard Drop".to_string(), keycode_label(bindings.hard_drop)),
-        (
-            "Rotate Left".to_string(),
-            keycode_label(bindings.rotate_left),
-        ),
-        (
-            "Rotate Right".to_string(),
-            keycode_label(bindings.rotate_right),
-        ),
-        ("Rotate 180".to_string(), keycode_label(bindings.rotate_180)),
-        ("Hold".to_string(), keycode_label(bindings.hold)),
-    ]
 }
 
 pub fn render_settings(

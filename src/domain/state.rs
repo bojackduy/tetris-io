@@ -193,10 +193,6 @@ impl GameState {
         cleared_garbage
     }
 
-    pub fn opener_active(&self) -> bool {
-        self.pieces_placed < self.garbage_config.opener_phase_pieces
-    }
-
     pub fn pending_garbage(&self) -> u32 {
         self.garbage_queue.total_lines()
     }

@@ -4,7 +4,7 @@ A terminal-based Tetris game written in Rust using the [Ratatui](https://ratatui
 
 ## Overview
 
-This is a modern Tetris implementation featuring a clean, deterministic core engine with a thin terminal UI layer. The architecture is designed to be extensible, allowing future competitive features like SRS rotation, scoring systems, combos, and multiplayer support.
+A modern Tetris implementation with Jstris-style handling and rules: a deterministic core engine, a thin terminal UI, and multiplayer rooms.
 
 ## Demo
 
@@ -14,12 +14,12 @@ This is a modern Tetris implementation featuring a clean, deterministic core eng
 
 - **Classic Tetris gameplay** in the terminal
 - **Modern mechanics**: SRS rotation, wall kicks, lock delay, move reset
-- **Game modes**: Endless, Blitz (2:00), 40 Lines
+- **Game modes**: Endless, Blitz, 40 Lines, Cheese Race
 - **Multiplayer rooms** for 2-12 players over WebSocket, joinable by LAN address or through an HTTP tunnel URL, with Jstris garbage rules and live opponent boards ([docs/MULTIPLAYER.md](docs/MULTIPLAYER.md))
 - **Deterministic 7-bag RNG** for fair piece distribution
 - **Ghost piece** showing landing position
 - **Hold queue** and **next piece preview** (5 pieces)
-- **Combo and T-Spin detection**
+- **Scoring and attack**: combos, T-Spins, back-to-back, perfect clears
 - **Keyboard controls** with DAS/ARR timing
 
 ## Controls
@@ -33,37 +33,33 @@ This is a modern Tetris implementation featuring a clean, deterministic core eng
 | Z | Rotate left |
 | A | Rotate 180 |
 | C | Hold |
-| Escape | Pause/Quit |
+| P / Escape | Pause |
+| F4 | Restart |
+| Q | Quit to menu |
+
+Keys can be rebound in Settings.
 
 ## Architecture
 
 ```
-tetris-io/                           # Root crate (Cargo.toml at project root)
-└── src/
-    ├── domain/                      # Pure deterministic game engine
-    │   ├── board.rs                 # Board representation and operations
-    │   ├── piece.rs                 # Piece definitions and rotations
-    │   ├── rules.rs                 # Game rules, scoring, SRS rotation
-    │   ├── state.rs                 # Game state management
-    │   ├── garbage.rs               # Garbage handling for multiplayer
-    │   ├── rng.rs                   # Deterministic 7-bag RNG
-    │   └── timing.rs                # DAS/ARR timing constants
-    ├── application/                 # App flow/reducers/session/services
-    │   ├── flow.rs                  # Game flow state machine
-    │   ├── reducer.rs               # State reducer functions
-    │   ├── session.rs               # Session management
-    │   └── gameplay.rs              # Gameplay service layer
-    ├── adapters/                    # External adapters
-    │   ├── render.rs               # Ratatui rendering adapter
-    │   ├── input.rs                # Crossterm input handling
-    │   ├── net.rs                  # TCP networking adapter
-    │   └── storage.rs              # SQLite storage adapter
-    ├── app/                         # Runtime orchestration
-    │   ├── loop.rs                 # Main game loop
-    │   ├── config.rs               # Configuration management
-    │   └── storage.rs              # App-level storage glue
-    ├── lib.rs                       # Root library exports
-    └── main.rs                      # Executable entrypoint
+src/
+├── domain/          # Pure deterministic game engine
+│   ├── board.rs     # Board, line clears, garbage and solid rows
+│   ├── piece.rs     # Piece shapes and rotations
+│   ├── rules.rs     # Movement, kicks, lock delay, scoring, attack
+│   ├── state.rs     # Game state
+│   ├── garbage.rs   # Attack table and incoming-garbage queue
+│   └── rng.rs       # Deterministic 7-bag randomizer
+├── application/     # Game flow: screens, menu reducers, sessions
+├── adapters/        # The outside world
+│   ├── render.rs    # Ratatui rendering
+│   ├── input.rs     # Crossterm input, DAS/ARR
+│   ├── audio.rs     # Sound
+│   ├── storage.rs   # SQLite settings and high scores
+│   └── net/         # Multiplayer rooms over WebSocket
+├── app/             # Runtime: main loop, config, multiplayer client
+├── lib.rs
+└── main.rs
 ```
 
 ## Building
@@ -78,23 +74,13 @@ cargo build --release
 cargo run --release
 ```
 
-## Dependencies
+## Built with
 
-- Rust 2024 Edition
-- ratatui 0.26
-- crossterm 0.27
-- rand 0.8
-- rusqlite 0.31
+Rust 2024 edition, [Ratatui](https://ratatui.rs/) and crossterm for the terminal,
+rodio for sound, rusqlite for settings and scores, tungstenite and rustls for
+multiplayer. Exact versions are in `Cargo.toml`.
 
 ## Design Philosophy
 
 - **Core-first**: The game engine is pure and deterministic, making it easy to test and extend
 - **UI-agnostic core**: The core logic knows nothing about rendering, enabling future frontends
-- **Plugin-based systems**: Rotation systems, scoring, and attack models can be swapped without rewriting core logic
-
-## Future Enhancements
-
-- Full SRS rotation with all wall kicks
-- Advanced scoring with back-to-back bonuses
-- T-Spin detection and Mini T-Spin recognition
-- Replay system with deterministic input logs
