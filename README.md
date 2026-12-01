@@ -21,6 +21,7 @@ A modern Tetris implementation with Jstris-style handling and rules: a determini
 - **Hold queue** and **next piece preview** (5 pieces)
 - **Scoring and attack**: combos, T-Spins, back-to-back, perfect clears
 - **Keyboard controls** with DAS/ARR timing
+- **Game feel**: board shake and bounce, line-clear flashes and sparks, drop trails, READY / GO, a danger warning, and an animated menu, with Full / Calm / Off levels ([docs/EFFECTS.md](docs/EFFECTS.md))
 
 ## Controls
 

@@ -95,6 +95,7 @@ host overwrites `rc` with the sender's slot before relaying.
 | Place = players still in + 1; last one standing is 1st | `Game.getPlace` | `Room::knock_out` |
 | Snapshot at least every 1000 ms, and on a new piece after 250 ms | `snapRate`, `Game.getNextBlock` | `NetRoom::step_game` |
 | Everyone gets the same seed, so the same pieces | `liveSeed` | `RoundStart.seed` |
+| READY, then GO after 900 ms, play after 1800 ms; times and the 120 s solid-garbage clock count from there | `Game.startReadyGo` | `ready_go`, `Room::start` |
 
 ## Opponent boards
 
@@ -119,8 +120,7 @@ fit is summarised as `+N more`.
 1. Only the "targets" distribution mode; no divide, toAll, toMost, toSelf, random, roulette.
 2. Line attack and combo attack are added together before sending (byte 3 is 0) and
    arrive as one block. How Jstris's server splits them is not visible to a client.
-3. No ready-go countdown: a round starts as soon as the host presses Enter.
-4. No chat, teams, spectator switch, replays, bots or live replay streaming
+3. No chat, teams, spectator switch, replays, bots or live replay streaming
    (`transmitMode` 1 and 2); boards travel as snapshots only.
-5. Garbage messiness other than 0, wide gaps, inverted and solid attacks are not implemented.
-6. Boards are reported by each player's own game, so the room cannot detect cheating.
+4. Garbage messiness other than 0, wide gaps, inverted and solid attacks are not implemented.
+5. Boards are reported by each player's own game, so the room cannot detect cheating.

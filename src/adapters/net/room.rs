@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::domain::timing::READY_GO_MS;
+
 use super::wire::{
     ClientMsg, PROTOCOL_VERSION, PlayerInfo, ResultRow, RoomConf, ServerMsg, clean_name,
 };
@@ -311,7 +313,8 @@ impl Room {
         let alive: Vec<u32> = alive.into_iter().map(|(_, cid)| cid).collect();
         self.gid += 1;
         self.round = Some(Round {
-            started_ms: now_ms,
+            // Every client shows READY / GO first; the clock starts after it.
+            started_ms: now_ms + READY_GO_MS,
             tallies: alive.iter().map(|cid| (*cid, Tally::default())).collect(),
             alive,
             finished: Vec::new(),

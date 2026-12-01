@@ -12,6 +12,7 @@ use tetris_io::domain::command::Command;
 use tetris_io::domain::events::Event;
 use tetris_io::domain::piece::{Piece, PieceType};
 use tetris_io::domain::state::SPAWN_Y;
+use tetris_io::domain::timing::READY_GO_MS;
 
 const BOTTOM: i32 = BOARD_HEIGHT as i32 - 1;
 
@@ -108,8 +109,11 @@ fn a_quad_attacks_the_opponent_and_the_opponents_quad_cancels_it() {
     assert_eq!(queue(&ann), queue(&bo), "both play the same piece sequence");
 
     // Ann clears four lines: the game sends its own attack frame to Bo.
+    // READY / GO: for 1.8 s the game takes no input and sends nothing.
     let commands = set_up_quad(&mut ann);
-    let events = ann.step_game(&config, &commands, Instant::now());
+    assert!(ann.step_game(&config, &commands, Instant::now()).is_empty());
+    let go = Instant::now() + Duration::from_millis(READY_GO_MS);
+    let events = ann.step_game(&config, &commands, go);
     assert!(events.contains(&Event::LinesCleared(4)), "{events:?}");
     assert!(events.contains(&Event::OutgoingGarbage(4)), "{events:?}");
     assert_eq!(
@@ -130,7 +134,7 @@ fn a_quad_attacks_the_opponent_and_the_opponents_quad_cancels_it() {
     });
 
     // Bo sees Ann's field (bottom row emptied by the quad), Ann gets Bo's snapshot too.
-    bo.step_game(&config, &[], Instant::now());
+    bo.step_game(&config, &[], go);
     pump(&mut [&mut ann, &mut bo], &config, |rooms| {
         rooms
             .iter()
@@ -139,7 +143,7 @@ fn a_quad_attacks_the_opponent_and_the_opponents_quad_cancels_it() {
 
     // Bo answers with a quad of its own: 4 attack lines cancel the 4 incoming, nothing is sent.
     let commands = set_up_quad(&mut bo);
-    let events = bo.step_game(&config, &commands, Instant::now());
+    let events = bo.step_game(&config, &commands, go);
     assert!(events.contains(&Event::LinesCleared(4)), "{events:?}");
     assert!(
         !events
@@ -163,7 +167,7 @@ fn a_quad_attacks_the_opponent_and_the_opponents_quad_cancels_it() {
             state.board.set(x, y, Some(PieceType::O));
         }
     }
-    let mut now = Instant::now();
+    let mut now = go;
     for _ in 0..40 {
         now += Duration::from_millis(600);
         bo.step_game(&config, &[Command::HardDrop], now);

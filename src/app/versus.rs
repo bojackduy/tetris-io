@@ -5,6 +5,7 @@ use std::io;
 use std::net::UdpSocket;
 use std::time::{Duration, Instant};
 
+use crate::adapters::fx::{FxLevel, GameFx};
 use crate::adapters::input::{InputConfig, InputState};
 use crate::adapters::net::wire::{COLS, PROTOCOL_VERSION, ROWS, clean_name};
 use crate::adapters::net::{
@@ -29,6 +30,8 @@ const SNAPSHOT_MAX_INTERVAL: Duration = Duration::from_millis(1000);
 const SNAPSHOT_MIN_INTERVAL: Duration = Duration::from_millis(250);
 /// Largest attack accepted from the wire; the Jstris attack frame holds one byte.
 const MAX_ATTACK_LINES: u32 = 255;
+/// An opponent going out this soon after our attack counts as our knock-out.
+const KO_CREDIT: Duration = Duration::from_secs(4);
 const SOLID_CELL: u8 = 9;
 const GARBAGE_CELL: u8 = 8;
 
@@ -44,11 +47,16 @@ pub struct Member {
     pub place: u32,
     pub matrix: Option<Matrix>,
     pub red_bar: u8,
+    /// When this player went out of the running round.
+    pub out_at: Option<Instant>,
 }
 
 pub struct NetGame {
     pub session: NetSessionState,
     pub input: InputState,
+    pub fx: GameFx,
+    /// The opponent the last attack went to, and when.
+    pub last_hit: Option<(u32, Instant)>,
     pub gid: u32,
     /// Cid the next attack goes to; 0 when nobody else is alive.
     pub target: u32,
@@ -269,6 +277,7 @@ impl NetRoom {
                             place: p.place,
                             matrix: old.and_then(|m| m.matrix),
                             red_bar: old.map_or(0, |m| m.red_bar),
+                            out_at: old.and_then(|m| m.out_at),
                         }
                     })
                     .collect();
@@ -284,6 +293,7 @@ impl NetRoom {
                     place: p.place,
                     matrix: None,
                     red_bar: 0,
+                    out_at: None,
                 });
                 self.members.sort_by_key(|m| m.rc);
             }
@@ -299,10 +309,12 @@ impl NetRoom {
                     member.place = 0;
                     member.matrix = None;
                     member.red_bar = 0;
+                    member.out_at = None;
                 }
                 self.round_running = true;
                 self.notice = None;
                 let mut session = NetSessionState::new(seed);
+                session.arm_countdown(now);
                 session.state.garbage_delay_ms = self.conf.g_delay_ms;
                 self.game = Some(NetGame {
                     session,
@@ -315,6 +327,8 @@ impl NetRoom {
                         },
                         config.key_bindings,
                     ),
+                    fx: GameFx::new(FxLevel::from_setting(config.effects), config.shake_pct, now),
+                    last_hit: None,
                     gid,
                     target: 0,
                     next_target_at: now,
@@ -327,11 +341,18 @@ impl NetRoom {
                 if let Some(member) = self.member_mut(cid) {
                     member.playing = false;
                     member.place = place;
+                    member.out_at = Some(now);
                 }
-                if cid == self.my_cid
-                    && let Some(game) = self.game.as_mut()
-                {
-                    game.session.finish(now);
+                if let Some(game) = self.game.as_mut() {
+                    if cid == self.my_cid {
+                        game.session.finish(now);
+                        game.fx.finish(false, now);
+                    } else if game
+                        .last_hit
+                        .is_some_and(|(hit, at)| hit == cid && now.duration_since(at) < KO_CREDIT)
+                    {
+                        game.fx.toast("K.O.!", (255, 90, 110), now);
+                    }
                 }
             }
             ServerMsg::RoundEnd { gid, results } => {
@@ -350,6 +371,7 @@ impl NetRoom {
                     && !game.finished()
                 {
                     game.session.finish(now);
+                    game.fx.finish(true, now);
                     game.input.clear_motion();
                     self.client.send(&ClientMsg::Stats {
                         gid,
@@ -414,7 +436,7 @@ impl NetRoom {
         let Some(game) = self.game.as_ref() else {
             return Vec::new();
         };
-        if game.finished() {
+        if game.finished() || game.session.ready_go(now).is_some() {
             return Vec::new();
         }
         let mut target = game.target;
@@ -449,6 +471,7 @@ impl NetRoom {
         for event in &events {
             match event {
                 GameEvent::OutgoingGarbage(lines) if game.target != 0 => {
+                    game.last_hit = Some((game.target, now));
                     self.client.send(&ClientMsg::Attack {
                         lines: (*lines).min(255) as u8,
                         kind: 0,
@@ -483,6 +506,7 @@ impl NetRoom {
                 gid: game.gid,
                 pieces: state.pieces_placed,
             });
+            game.fx.finish(false, now);
             game.session.finish(now);
             game.input.clear_motion();
         }

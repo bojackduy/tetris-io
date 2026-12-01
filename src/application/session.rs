@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crate::domain::state::GameState;
+use crate::domain::timing::{GO_AT_MS, READY_GO_MS};
 
 use super::flow::GameMode;
 
@@ -23,6 +24,29 @@ pub struct NetSessionState {
     pub start_time: Instant,
     pub last_frame: Instant,
     pub end_ms: Option<u64>,
+}
+
+pub const READY_GO: Duration = Duration::from_millis(READY_GO_MS);
+const GO_AT: Duration = Duration::from_millis(GO_AT_MS);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadyGo {
+    Ready,
+    Go,
+}
+
+/// Which caption shows `now` for a game that starts at `start`, and how long
+/// it has been up. `None` once play has begun.
+pub fn ready_go(start: Instant, now: Instant) -> Option<(ReadyGo, Duration)> {
+    let left = start
+        .checked_duration_since(now)
+        .filter(|left| !left.is_zero())?;
+    let shown = READY_GO.saturating_sub(left);
+    Some(if shown < GO_AT {
+        (ReadyGo::Ready, shown)
+    } else {
+        (ReadyGo::Go, shown - GO_AT)
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +73,17 @@ impl GameSessionState {
             game_over_ms: None,
             time_up: false,
         }
+    }
+
+    /// Delays play until the READY / GO caption has run.
+    pub fn arm_countdown(&mut self, now: Instant) {
+        self.start_time = now + READY_GO;
+        self.last_frame = self.start_time;
+    }
+
+    /// The caption showing at `now`, if play has not started yet.
+    pub fn ready_go(&self, now: Instant) -> Option<(ReadyGo, Duration)> {
+        ready_go(self.start_time, self.paused_at.unwrap_or(now))
     }
 
     pub fn elapsed_ms(&self, now: Instant) -> u64 {
@@ -79,6 +114,12 @@ impl GameSessionState {
 
     pub fn resume(&mut self, now: Instant) {
         if let Some(paused_at) = self.paused_at.take() {
+            if let Some(left) = self.start_time.checked_duration_since(paused_at) {
+                // Paused during READY / GO: the caption picks up where it stopped.
+                self.start_time = now + left;
+                self.last_frame = self.start_time;
+                return;
+            }
             self.paused_total = self
                 .paused_total
                 .saturating_add(now.duration_since(paused_at));
@@ -131,6 +172,16 @@ impl NetSessionState {
             last_frame: now,
             end_ms: None,
         }
+    }
+
+    /// Multiplayer rounds always count down, so every player starts together.
+    pub fn arm_countdown(&mut self, now: Instant) {
+        self.start_time = now + READY_GO;
+        self.last_frame = self.start_time;
+    }
+
+    pub fn ready_go(&self, now: Instant) -> Option<(ReadyGo, Duration)> {
+        ready_go(self.start_time, now)
     }
 
     pub fn elapsed_ms(&self, now: Instant) -> u64 {

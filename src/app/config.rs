@@ -16,6 +16,12 @@ pub struct AppConfig {
     pub grid_style: u8,
     /// Refresh rate (Hz) of the display Jstris runs on; 0 = exact ms timers.
     pub ref_hz: u32,
+    /// Visual effects: 0 off, 1 calm (nothing screen-wide moves), 2 full.
+    pub effects: u8,
+    /// Board shake and bounce strength in percent (0 = none).
+    pub shake_pct: u8,
+    /// READY / GO before solo games (multiplayer rounds always count down).
+    pub countdown: bool,
     pub key_bindings: KeyBindings,
 }
 
@@ -37,6 +43,9 @@ impl Default for AppConfig {
             ghost: true,
             grid_style: 1,
             ref_hz: 60,
+            effects: 2,
+            shake_pct: 100,
+            countdown: true,
             key_bindings: KeyBindings::default(),
         }
     }
@@ -47,9 +56,14 @@ impl AppConfig {
         let bindings = self.key_bindings;
         // The display rate describes the player's screen, not the Jstris profile.
         let ref_hz = self.ref_hz;
+        // Presentation choices are not part of the Jstris handling profile.
+        let (effects, shake_pct, countdown) = (self.effects, self.shake_pct, self.countdown);
         *self = Self::default();
         self.key_bindings = bindings;
         self.ref_hz = ref_hz;
+        self.effects = effects;
+        self.shake_pct = shake_pct;
+        self.countdown = countdown;
     }
 
     pub fn soft_drop_label(&self) -> String {

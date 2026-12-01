@@ -466,9 +466,10 @@ fn places_count_up_from_the_bottom_and_last_player_wins() {
     assert_eq!(
         summary,
         [
-            (1, c[1], "Mid", 1, 45.5, 3, 0, 0),
-            (2, c[0], "Player1", 0, 45.5, 4, 0, 60),
-            (3, c[2], "Player3", 0, 30.0, 0, 7, 21),
+            // Times start after READY / GO (1.8 s): 45.5 s and 30 s since Start.
+            (1, c[1], "Mid", 1, 43.7, 3, 0, 0),
+            (2, c[0], "Player1", 0, 43.7, 4, 0, 60),
+            (3, c[2], "Player3", 0, 28.2, 0, 7, 21),
         ]
     );
     // The winner reports its piece count afterwards; everyone gets updated results.
@@ -607,9 +608,10 @@ fn snapshots_are_relayed_with_the_senders_slot_and_solid_garbage_starts_on_time(
     );
     assert!(room.tick(500_000).is_empty(), "no round, no solid garbage");
     room.handle(c[0], ClientMsg::Start, 1000);
-    assert!(room.tick(120_999).is_empty());
+    // 120 s of play, counted after the 1.8 s READY / GO.
+    assert!(room.tick(122_799).is_empty());
     assert_eq!(
-        room.tick(121_000),
+        room.tick(122_800),
         [Out {
             to: To::All,
             msg: ServerMsg::SolidStart

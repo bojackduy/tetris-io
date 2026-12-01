@@ -15,6 +15,23 @@ pub const SPAWN_Y: i32 = DEADLINE_Y;
 const SOLID_INTERVAL_MS: u64 = 3000;
 const SOLID_ROWS_MAX: u32 = 20;
 
+/// What the last placement did, kept only so the presentation can animate it.
+/// The rules never read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockRecord {
+    /// Counts placements, so a viewer can tell a new lock from the last one.
+    pub seq: u32,
+    pub kind: PieceType,
+    /// Cells of the piece as it locked, in board coordinates.
+    pub cells: [(i32, i32); 4],
+    /// Rows a hard drop travelled; 0 for a piece that locked where it was.
+    pub drop_rows: u32,
+    /// Board rows that were full and got cleared (coordinates before the clear).
+    pub cleared_rows: Vec<usize>,
+    /// Garbage rows that entered the field after this placement.
+    pub garbage_rows: u32,
+}
+
 #[derive(Debug)]
 pub struct GameState {
     pub board: Board,
@@ -55,6 +72,9 @@ pub struct GameState {
     pub solid_to_add: u32,
     /// Milliseconds since solid garbage started rising, and rows raised so far.
     pub solid_clock: Option<(u64, u32)>,
+    pub last_lock: Option<LockRecord>,
+    /// Rows the current hard drop has travelled; handed to `last_lock`.
+    pub pending_drop_rows: u32,
 }
 
 impl GameState {
@@ -102,6 +122,8 @@ impl GameState {
             garbage_delay_ms: 0,
             solid_to_add: 0,
             solid_clock: None,
+            last_lock: None,
+            pending_drop_rows: 0,
         }
     }
 
@@ -197,6 +219,11 @@ impl GameState {
         self.garbage_queue.total_lines()
     }
 
+    /// Queued lines that will enter the field on the next placement.
+    pub fn ready_garbage(&self) -> u32 {
+        self.garbage_queue.ready_lines(self.garbage_delay_ms)
+    }
+
     pub fn receive_garbage(&mut self, lines: u32) {
         if lines == 0 {
             return;
@@ -216,11 +243,15 @@ impl GameState {
     /// Moves queued attacks that have waited out the delay into the field. Rows
     /// pushed off the top are lost; the game only ends when the next piece
     /// cannot spawn, as in Jstris.
-    pub fn apply_ready_garbage(&mut self) {
+    /// Returns the number of rows that entered.
+    pub fn apply_ready_garbage(&mut self) -> u32 {
+        let mut rows = 0;
         for chunk in self.garbage_queue.take_ready(self.garbage_delay_ms) {
             let holes = vec![chunk.hole; chunk.lines.min(BOARD_HEIGHT as u32) as usize];
             self.board.insert_garbage(chunk.lines, &holes);
+            rows += chunk.lines;
         }
+        rows
     }
 
     /// Jstris `solidStartRaising` with the default profile `[0, 3]`: one solid

@@ -2,7 +2,7 @@ use super::board::{BOARD_HEIGHT, BOARD_WIDTH, Board, DEADLINE_Y, VISIBLE_START_Y
 use super::command::Command;
 use super::events::Event;
 use super::piece::{Piece, PieceType, Rotation};
-use super::state::GameState;
+use super::state::{GameState, LockRecord};
 
 #[derive(Debug, Clone, Copy)]
 pub struct RulesConfig {
@@ -303,6 +303,7 @@ fn hard_drop(state: &mut GameState, events: &mut Vec<Event>) {
     if distance > 0 {
         state.score = state.score.saturating_add(distance.saturating_mul(2));
     }
+    state.pending_drop_rows = distance;
     lock_piece(state, events);
 }
 
@@ -331,6 +332,18 @@ fn lock_piece(state: &mut GameState, events: &mut Vec<Event>) {
         return;
     }
     let cleared_mask = full_rows_mask(&state.board);
+    let seq = state
+        .last_lock
+        .as_ref()
+        .map_or(0, |l| l.seq.wrapping_add(1));
+    state.last_lock = Some(LockRecord {
+        seq,
+        kind: state.active.kind,
+        cells: state.active.blocks(),
+        drop_rows: std::mem::take(&mut state.pending_drop_rows),
+        cleared_rows: (0..BOARD_HEIGHT).filter(|y| cleared_mask[*y]).collect(),
+        garbage_rows: 0,
+    });
     let cleared = state.board.clear_full_rows();
     if cleared > 0 {
         events.push(Event::LinesCleared(cleared as u8));
@@ -376,7 +389,10 @@ fn lock_piece(state: &mut GameState, events: &mut Vec<Event>) {
         state.solid_to_add -= 1;
     }
     if cleared == 0 {
-        state.apply_ready_garbage();
+        let rows = state.apply_ready_garbage();
+        if let Some(record) = state.last_lock.as_mut() {
+            record.garbage_rows = rows;
+        }
     }
 
     state.pieces_placed = state.pieces_placed.saturating_add(1);

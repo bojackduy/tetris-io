@@ -92,6 +92,15 @@ impl GarbageQueue {
         cancelled
     }
 
+    /// Lines that have waited out `delay_ms` and enter on the next placement.
+    pub fn ready_lines(&self, delay_ms: u64) -> u32 {
+        self.chunks
+            .iter()
+            .take_while(|chunk| chunk.age_ms > delay_ms)
+            .map(|chunk| chunk.lines)
+            .sum()
+    }
+
     pub fn tick(&mut self, dt_ms: u64) {
         for chunk in &mut self.chunks {
             chunk.age_ms = chunk.age_ms.saturating_add(dt_ms);

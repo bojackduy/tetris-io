@@ -82,6 +82,9 @@ impl Storage {
             ghost: stored.ghost,
             grid_style: stored.grid_style.min(4),
             ref_hz: stored.ref_hz.min(1000),
+            effects: stored.effects.min(2),
+            shake_pct: stored.shake_pct.min(200),
+            countdown: stored.countdown,
             key_bindings,
         };
 
@@ -115,6 +118,9 @@ impl Storage {
             ghost: config.ghost,
             grid_style: config.grid_style,
             ref_hz: config.ref_hz,
+            effects: config.effects,
+            shake_pct: config.shake_pct,
+            countdown: config.countdown,
             key_move_left: keycode_to_storage(move_left),
             key_move_right: keycode_to_storage(move_right),
             key_soft_drop: keycode_to_storage(soft_drop),

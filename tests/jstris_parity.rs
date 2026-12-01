@@ -260,9 +260,12 @@ fn ratatui_renderer_displays_jstris_hud_and_input_capability_on_standard_80x24()
         lock_delay_ms: 500,
         mode_label: "40 LINES",
         lines_target: Some(40),
+        hide_active: false,
     };
     terminal
-        .draw(|f| render_game(f, &state, ctx_enh))
+        .draw(|f| {
+            render_game(f, &state, ctx_enh);
+        })
         .expect("draw enhanced");
     let text: String = terminal
         .backend()
@@ -293,7 +296,9 @@ fn ratatui_renderer_displays_jstris_hud_and_input_capability_on_standard_80x24()
             ..ctx_enh
         };
         terminal
-            .draw(|f| render_game(f, &state, ctx_leg))
+            .draw(|f| {
+                render_game(f, &state, ctx_leg);
+            })
             .expect("draw legacy");
         let buf_text: String = terminal
             .backend()

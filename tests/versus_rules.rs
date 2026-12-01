@@ -316,6 +316,8 @@ fn versus_screen_draws_opponent_boards_names_target_and_places() {
             playing: true,
             place: 0,
             targeted: true,
+            hit: 0.0,
+            place_fresh: false,
         },
         OpponentSlot {
             name: "Cy",
@@ -324,6 +326,8 @@ fn versus_screen_draws_opponent_boards_names_target_and_places() {
             playing: false,
             place: 3,
             targeted: false,
+            hit: 0.0,
+            place_fresh: false,
         },
         OpponentSlot {
             name: "Dee",
@@ -332,6 +336,8 @@ fn versus_screen_draws_opponent_boards_names_target_and_places() {
             playing: true,
             place: 0,
             targeted: false,
+            hit: 0.0,
+            place_fresh: false,
         },
     ];
     let ctx = RenderContext {
@@ -344,6 +350,7 @@ fn versus_screen_draws_opponent_boards_names_target_and_places() {
         lock_delay_ms: 500,
         mode_label: "VERSUS",
         lines_target: None,
+        hide_active: false,
     };
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("terminal");
     terminal
@@ -356,7 +363,7 @@ fn versus_screen_draws_opponent_boards_names_target_and_places() {
                     slots: &slots,
                     place: 0,
                 },
-            )
+            );
         })
         .expect("draw");
     let text = buffer_text(&terminal);
@@ -411,6 +418,8 @@ fn one_opponent_is_drawn_full_size_on_a_standard_80x24_terminal() {
         playing: true,
         place: 0,
         targeted: true,
+        hit: 0.0,
+        place_fresh: false,
     }];
     let ctx = RenderContext {
         time_ms: 0,
@@ -422,6 +431,7 @@ fn one_opponent_is_drawn_full_size_on_a_standard_80x24_terminal() {
         lock_delay_ms: 500,
         mode_label: "VERSUS",
         lines_target: None,
+        hide_active: false,
     };
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
     terminal
@@ -434,7 +444,7 @@ fn one_opponent_is_drawn_full_size_on_a_standard_80x24_terminal() {
                     slots: &slots,
                     place: 2,
                 },
-            )
+            );
         })
         .expect("draw");
     let text = buffer_text(&terminal);

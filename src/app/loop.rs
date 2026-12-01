@@ -4,13 +4,14 @@ use std::ops::{Deref, DerefMut};
 use std::time::{Duration, Instant};
 
 use crate::adapters::audio::{Audio, SoundCue};
+use crate::adapters::fx::{DISSOLVE_SECS, FxLevel, GameFx, dissolve, draw_ready_go};
 use crate::adapters::input::{InputConfig, InputState, KeyBindings, keycode_label};
+use crate::adapters::menu::{MenuAnim, flash_slab, render_menu};
 use crate::adapters::net::parse_endpoint;
 use crate::adapters::net::wire::{NAME_MAX_CHARS, clean_name};
 use crate::adapters::render::{
     OpponentSlot, RenderContext, ResultsView, VersusView, render_game, render_game_over,
-    render_info_screen, render_menu, render_pause, render_settings, render_versus,
-    render_versus_results,
+    render_info_screen, render_pause, render_results_overlay, render_settings, render_versus,
 };
 use crate::domain::command::Command;
 use crate::domain::events::Event as GameEvent;
@@ -28,13 +29,15 @@ use crossterm::terminal::{
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 
 use crate::app::config::AppConfig;
 use crate::app::storage::{HighScore, Storage};
 use crate::app::versus::{NetGame, NetRoom, RoomEvent};
 use crate::application::flow::{
-    GAME_OVER_ITEMS, GameMode, MENU_BLITZ, MENU_CHEESE, MENU_FORTY_LINES, NET_OVER_ITEMS,
-    PAUSE_ITEMS, SETTINGS_ITEMS, Screen, SettingItem, clamp_u64, format_time_mmss, menu_items,
+    GAME_OVER_ITEMS, GameMode, NET_OVER_ITEMS, PAUSE_ITEMS, SETTINGS_ITEMS, Screen, SettingItem,
+    clamp_u64, format_time_mmss, menu_items,
 };
 use crate::application::gameplay::{SinglePlayerStep, advance_single_player, frame_dt_ms};
 use crate::application::model::AppState;
@@ -50,13 +53,20 @@ use crate::application::session::GameSessionState;
 struct GameSession {
     session: GameSessionState,
     input: InputState,
+    fx: GameFx,
 }
 
 impl GameSession {
     fn new(config: &AppConfig, mode: GameMode) -> Self {
         let seed = random_seed();
+        let now = Instant::now();
+        let mut session = GameSessionState::new(seed, mode);
+        if config.countdown {
+            session.arm_countdown(now);
+        }
         Self {
-            session: GameSessionState::new(seed, mode),
+            session,
+            fx: GameFx::new(FxLevel::from_setting(config.effects), config.shake_pct, now),
             input: InputState::new(
                 InputConfig {
                     das_ms: config.das_ms,
@@ -93,6 +103,8 @@ struct App {
     player_name: String,
     state: AppState,
     high_scores: Vec<HighScore>,
+    /// A solo game has ended and its closing animation is still running.
+    ending: Option<Instant>,
 }
 
 impl App {
@@ -121,6 +133,7 @@ impl App {
             player_name,
             state: AppState::default(),
             high_scores: Vec::new(),
+            ending: None,
         })
     }
 }
@@ -225,6 +238,16 @@ pub fn run() -> io::Result<()> {
     let mut observed_release = false;
     let mut last_render = Instant::now() - Duration::from_secs(1);
 
+    // Presentation clocks: what the menu and screen changes animate from.
+    let mut last_screen = app.screen;
+    let mut menu_opened = Instant::now();
+    let mut menu_moved = menu_opened;
+    let mut menu_selected = 0usize;
+    let mut menu_previous = 0usize;
+    let mut menu_slab = Rect::default();
+    let mut last_frame: Option<Buffer> = None;
+    let mut transition: Option<(Instant, Buffer)> = None;
+
     loop {
         // Input and simulation run independently of the terminal's rendering rate.
         let _ = event::poll(Duration::from_millis(1))?;
@@ -234,6 +257,10 @@ pub fn run() -> io::Result<()> {
             if let Some(game) = app.net.as_mut().and_then(|room| room.game.as_mut()) {
                 game.input.set_enhanced_input(true);
             }
+        }
+
+        if !matches!(app.screen, Screen::Playing) {
+            app.ending = None;
         }
 
         let mut dirty = false;
@@ -293,9 +320,22 @@ pub fn run() -> io::Result<()> {
                 let mode = app.session.mode;
                 app.session = GameSession::new(&app.config, mode);
                 app.pending_score = None;
+                app.ending = None;
                 app.screen = Screen::Playing;
                 audio.play(SoundCue::Start, app.config.sound_volume);
                 commands.clear();
+                continue;
+            }
+            if app.ending.is_some() {
+                // The closing animation is running: Enter or Esc skips it,
+                // anything else (keys still being mashed) is ignored.
+                if let CrosstermEvent::Key(key) = ev
+                    && key.kind == KeyEventKind::Press
+                    && matches!(key.code, KeyCode::Enter | KeyCode::Esc)
+                {
+                    app.ending = None;
+                    queue_name_entry(&mut app, now);
+                }
                 continue;
             }
             let App {
@@ -306,6 +346,7 @@ pub fn run() -> io::Result<()> {
                 player_name,
                 high_scores,
                 state,
+                ..
             } = &mut app;
             let AppState {
                 screen,
@@ -638,7 +679,24 @@ pub fn run() -> io::Result<()> {
             break;
         }
 
-        if matches!(app.screen, Screen::Playing) {
+        if let Some(at) = app.ending {
+            commands.clear();
+            if now.duration_since(at).as_secs_f64() >= app.session.fx.finish_secs() {
+                app.ending = None;
+                queue_name_entry(&mut app, now);
+                dirty = true;
+            }
+        } else if matches!(app.screen, Screen::Playing) && app.session.ready_go(now).is_some() {
+            // READY / GO: keys are tracked (a held direction is already charged
+            // when play starts) but nothing reaches the game yet.
+            app.session.input.repeat_commands(now, &mut commands);
+            if commands.iter().any(|c| matches!(c, Command::Quit)) {
+                app.session.input.clear_motion();
+                app.screen = Screen::Menu { selected: 0 };
+                continue;
+            }
+            commands.clear();
+        } else if matches!(app.screen, Screen::Playing) {
             // Count manual finesse inputs before software ARR repeats are appended.
             let manual_finesse = count_finesse_inputs(&commands);
             if manual_finesse > 0 {
@@ -716,9 +774,20 @@ pub fn run() -> io::Result<()> {
                         app.config.sound_volume,
                     );
                     app.session.input.clear_motion();
-                    queue_name_entry(&mut app, now);
+                    let won = app.session.time_up
+                        || !app.session.state.game_over
+                        || (matches!(app.session.mode, GameMode::Cheese { .. })
+                            && app.session.state.garbage_remaining == 0);
+                    app.session.fx.finish(won, now);
+                    if app.session.fx.finish_secs() > 0.0 {
+                        app.ending = Some(now);
+                    } else {
+                        queue_name_entry(&mut app, now);
+                    }
                 }
             }
+            let GameSession { session, fx, .. } = &mut app.session;
+            fx.observe(&session.state, now);
             if matches!(app.screen, Screen::NameEntry) {
                 app.session.input.clear_motion();
             }
@@ -781,6 +850,9 @@ pub fn run() -> io::Result<()> {
                     }
                 }
             }
+            if let Some(game) = net.as_mut().and_then(|room| room.game.as_mut()) {
+                game.fx.observe(&game.session.state, now);
+            }
         }
 
         // Render immediately on any input or piece movement (matches Jstris's
@@ -789,146 +861,212 @@ pub fn run() -> io::Result<()> {
             continue;
         }
         last_render = now;
+        let level = FxLevel::from_setting(app.config.effects);
+        let secs = |since: Instant| now.duration_since(since).as_secs_f64();
+        if std::mem::discriminant(&app.screen) != std::mem::discriminant(&last_screen) {
+            if let Screen::Menu { selected } = app.screen {
+                menu_opened = now;
+                menu_moved = now;
+                menu_selected = selected;
+                menu_previous = selected;
+            }
+            // Resuming must show the board at once.
+            let resumed = matches!(app.screen, Screen::Playing)
+                && matches!(last_screen, Screen::Paused { .. });
+            transition = None;
+            if level == FxLevel::Full
+                && !resumed
+                && let Some(mut old) = last_frame.take()
+            {
+                if matches!(last_screen, Screen::Menu { .. }) {
+                    flash_slab(&mut old, menu_slab);
+                }
+                transition = Some((now, old));
+            }
+        }
+        if let Screen::Menu { selected } = app.screen
+            && selected != menu_selected
+        {
+            menu_previous = menu_selected;
+            menu_selected = selected;
+            menu_moved = now;
+        }
+        last_screen = app.screen;
         terminal.backend_mut().execute(BeginSynchronizedUpdate)?;
-        terminal.draw(|f| match app.screen {
-            Screen::Menu { selected } => {
-                let items = menu_items(
-                    app.blitz_duration_secs,
-                    app.forty_lines_target,
-                    app.cheese_target,
-                );
-                let footer = match selected {
-                    MENU_BLITZ => "Enter: play   Left/Right: adjust time   Esc/Q: quit",
-                    MENU_FORTY_LINES => "Enter: play   Left/Right: adjust lines   Esc/Q: quit",
-                    MENU_CHEESE => "Enter: play   Left/Right: adjust lines   Esc/Q: quit",
-                    _ => "Enter: select   Esc/Q: quit",
-                };
-                render_menu(
-                    f,
-                    "TETRIS MVP",
-                    &items,
-                    selected,
-                    footer,
-                    app.config.key_bindings,
-                );
-            }
-            Screen::Settings { selected, capture } => {
-                let items = settings_lines(&app.config);
-                let footer = if let Some(item) = capture {
-                    format!("Press a key for {} (Esc to cancel)", item.label())
-                } else {
-                    format!(
-                        "Enter: apply/rebind   ◂▸: adjust   Esc: back{}",
-                        if audio.available() {
-                            ""
-                        } else {
-                            "   Audio unavailable"
-                        }
-                    )
-                };
-                render_settings(f, "Settings", &items, selected, &footer);
-            }
-            Screen::Playing => {
-                render_game(f, &app.session.state, single_render_ctx(&app, now));
-            }
-            Screen::GameOver { selected } => {
-                let title = match app.session.mode {
-                    GameMode::FortyLines { .. } => "40 LINES",
-                    GameMode::Cheese { .. } => "CHEESE RACE",
-                    _ => {
-                        if app.session.time_up {
-                            "TIME UP"
-                        } else {
-                            "GAME OVER"
-                        }
-                    }
-                };
-                let mut ctx = single_render_ctx(&app, now);
-                if let GameMode::Blitz { duration_secs } = app.session.mode {
-                    ctx.time_ms = duration_secs.saturating_mul(1000);
-                    ctx.time_label = "Time";
-                }
-                render_game_over(f, &app.session.state, ctx, selected, title);
-            }
-            Screen::NameEntry => {
-                let mut lines = vec![
-                    "Enter your name".to_string(),
-                    format!("> {}", app.name_input),
-                ];
-                if let Some(score) = &app.pending_score {
-                    lines.push(format!("Score {:06}", score.score));
-                    lines.push(format!("Lines {:02}", score.lines));
-                    lines.push(format!("Time {}", format_time_mmss(score.time_secs)));
-                    lines.push(format!("Mode {}", score.mode));
-                }
-                render_info_screen(f, "SAVE SCORE", &lines, "Enter: save   Esc: default");
-            }
-            Screen::HighScores => {
-                let lines = high_score_lines(&app.high_scores);
-                render_info_screen(f, "HIGH SCORES", &lines, "Esc: back");
-            }
-            Screen::NetJoinInput => {
-                let mut lines = vec![
-                    "Enter host:port, or the room's http(s) URL".to_string(),
-                    app.join_input.clone(),
-                ];
-                if let Some(err) = &app.join_error {
-                    lines.push(String::new());
-                    lines.push(err.clone());
-                }
-                render_info_screen(f, "JOIN MULTIPLAYER", &lines, "Enter: connect   Esc: back");
-            }
-            Screen::NetLobby { renaming } => {
-                if let Some(room) = &app.net {
-                    let (lines, footer) = lobby_lines(room, renaming, &app.name_input);
-                    render_info_screen(f, "MULTIPLAYER ROOM", &lines, footer);
-                }
-            }
-            Screen::NetPlaying => {
-                if let Some(room) = &app.net
-                    && let Some(game) = &room.game
-                {
-                    let slots = opponent_slots(room, game);
-                    let view = VersusView {
-                        slots: &slots,
-                        place: room.me().map_or(0, |me| me.place),
-                    };
-                    let ctx = net_render_ctx(&app.config, game, now);
-                    render_versus(f, &game.session.state, ctx, view);
-                }
-            }
-            Screen::NetOver { selected } => {
-                if let Some(room) = &app.net
-                    && let Some(game) = &room.game
-                {
-                    let slots = opponent_slots(room, game);
-                    let view = VersusView {
-                        slots: &slots,
-                        place: 0,
-                    };
-                    render_versus_results(
+        let completed = terminal.draw(|f| {
+            match app.screen {
+                Screen::Menu { selected } => {
+                    let items = menu_items(
+                        app.blitz_duration_secs,
+                        app.forty_lines_target,
+                        app.cheese_target,
+                    );
+                    menu_slab = render_menu(
                         f,
-                        &game.session.state,
-                        net_render_ctx(&app.config, game, now),
-                        view,
-                        ResultsView {
-                            results: &room.results,
-                            my_cid: room.my_cid,
-                            selected,
-                            items: &NET_OVER_ITEMS,
+                        &items,
+                        selected,
+                        MenuAnim {
+                            level,
+                            opened: secs(menu_opened),
+                            selected_for: secs(menu_moved),
+                            previous: menu_previous,
                         },
                     );
                 }
+                Screen::Settings { selected, capture } => {
+                    let items = settings_lines(&app.config);
+                    let footer = if let Some(item) = capture {
+                        format!("Press a key for {} (Esc to cancel)", item.label())
+                    } else {
+                        format!(
+                            "Enter: apply/rebind   ◂▸: adjust   Esc: back{}",
+                            if audio.available() {
+                                ""
+                            } else {
+                                "   Audio unavailable"
+                            }
+                        )
+                    };
+                    render_settings(f, "Settings", &items, selected, &footer);
+                }
+                Screen::Playing => {
+                    let ready = app.session.ready_go(now);
+                    let mut ctx = single_render_ctx(&app, now);
+                    ctx.hide_active = ready.is_some();
+                    let rects = render_game(f, &app.session.state, ctx);
+                    app.session
+                        .fx
+                        .draw(f.buffer_mut(), &rects, &app.session.state, now);
+                    if let Some((phase, age)) = ready {
+                        draw_ready_go(f.buffer_mut(), rects.board, phase, age.as_secs_f64(), level);
+                    }
+                }
+                Screen::GameOver { selected } => {
+                    let title = match app.session.mode {
+                        GameMode::FortyLines { .. } => "40 LINES",
+                        GameMode::Cheese { .. } => "CHEESE RACE",
+                        _ => {
+                            if app.session.time_up {
+                                "TIME UP"
+                            } else {
+                                "GAME OVER"
+                            }
+                        }
+                    };
+                    let mut ctx = single_render_ctx(&app, now);
+                    if let GameMode::Blitz { duration_secs } = app.session.mode {
+                        ctx.time_ms = duration_secs.saturating_mul(1000);
+                        ctx.time_label = "Time";
+                    }
+                    render_game_over(f, &app.session.state, ctx, selected, title);
+                }
+                Screen::NameEntry => {
+                    let mut lines = vec![
+                        "Enter your name".to_string(),
+                        format!("> {}", app.name_input),
+                    ];
+                    if let Some(score) = &app.pending_score {
+                        lines.push(format!("Score {:06}", score.score));
+                        lines.push(format!("Lines {:02}", score.lines));
+                        lines.push(format!("Time {}", format_time_mmss(score.time_secs)));
+                        lines.push(format!("Mode {}", score.mode));
+                    }
+                    render_info_screen(f, "SAVE SCORE", &lines, "Enter: save   Esc: default");
+                }
+                Screen::HighScores => {
+                    let lines = high_score_lines(&app.high_scores);
+                    render_info_screen(f, "HIGH SCORES", &lines, "Esc: back");
+                }
+                Screen::NetJoinInput => {
+                    let mut lines = vec![
+                        "Enter host:port, or the room's http(s) URL".to_string(),
+                        app.join_input.clone(),
+                    ];
+                    if let Some(err) = &app.join_error {
+                        lines.push(String::new());
+                        lines.push(err.clone());
+                    }
+                    render_info_screen(f, "JOIN MULTIPLAYER", &lines, "Enter: connect   Esc: back");
+                }
+                Screen::NetLobby { renaming } => {
+                    if let Some(room) = &app.net {
+                        let (lines, footer) = lobby_lines(room, renaming, &app.name_input);
+                        render_info_screen(f, "MULTIPLAYER ROOM", &lines, footer);
+                    }
+                }
+                Screen::NetPlaying => {
+                    if let Some(room) = &app.net
+                        && let Some(game) = &room.game
+                    {
+                        let slots = opponent_slots(room, game, now);
+                        let view = VersusView {
+                            slots: &slots,
+                            place: room.me().map_or(0, |me| me.place),
+                        };
+                        let ready = game.session.ready_go(now);
+                        let mut ctx = net_render_ctx(&app.config, game, now);
+                        ctx.hide_active = ready.is_some();
+                        let rects = render_versus(f, &game.session.state, ctx, view);
+                        game.fx
+                            .draw(f.buffer_mut(), &rects, &game.session.state, now);
+                        if let Some((phase, age)) = ready {
+                            draw_ready_go(
+                                f.buffer_mut(),
+                                rects.board,
+                                phase,
+                                age.as_secs_f64(),
+                                level,
+                            );
+                        }
+                    }
+                }
+                Screen::NetOver { selected } => {
+                    if let Some(room) = &app.net
+                        && let Some(game) = &room.game
+                    {
+                        let slots = opponent_slots(room, game, now);
+                        let view = VersusView {
+                            slots: &slots,
+                            place: 0,
+                        };
+                        let ctx = net_render_ctx(&app.config, game, now);
+                        let rects = render_versus(f, &game.session.state, ctx, view);
+                        // Confetti falls behind the results table, not through it.
+                        game.fx
+                            .draw(f.buffer_mut(), &rects, &game.session.state, now);
+                        render_results_overlay(
+                            f,
+                            ResultsView {
+                                results: &room.results,
+                                my_cid: room.my_cid,
+                                selected,
+                                items: &NET_OVER_ITEMS,
+                            },
+                        );
+                    }
+                }
+                Screen::Paused { selected } => {
+                    render_pause(
+                        f,
+                        &app.session.state,
+                        single_render_ctx(&app, now),
+                        selected,
+                    );
+                }
             }
-            Screen::Paused { selected } => {
-                render_pause(
-                    f,
-                    &app.session.state,
-                    single_render_ctx(&app, now),
-                    selected,
-                );
+            if let Some((at, old)) = &transition {
+                dissolve(f.buffer_mut(), old, secs(*at) / DISSOLVE_SECS);
             }
         })?;
+        if level == FxLevel::Full {
+            last_frame = Some(completed.buffer.clone());
+        }
+        if transition
+            .as_ref()
+            .is_some_and(|(at, _)| secs(*at) >= DISSOLVE_SECS)
+        {
+            transition = None;
+        }
         terminal.backend_mut().execute(EndSynchronizedUpdate)?;
     }
 
@@ -968,6 +1106,7 @@ fn single_render_ctx(app: &App, now: Instant) -> RenderContext {
         lock_delay_ms: app.config.lock_delay_ms,
         mode_label,
         lines_target,
+        hide_active: false,
     }
 }
 
@@ -982,12 +1121,20 @@ fn net_render_ctx(config: &AppConfig, game: &NetGame, now: Instant) -> RenderCon
         lock_delay_ms: config.lock_delay_ms,
         mode_label: "VERSUS",
         lines_target: None,
+        hide_active: false,
     }
 }
 
-fn opponent_slots<'a>(room: &'a NetRoom, game: &NetGame) -> Vec<OpponentSlot<'a>> {
+fn opponent_slots<'a>(room: &'a NetRoom, game: &NetGame, now: Instant) -> Vec<OpponentSlot<'a>> {
+    let lively = game.fx.level() != FxLevel::Off;
+    let since = |at: Instant| now.duration_since(at).as_secs_f32();
     room.opponents()
         .map(|member| OpponentSlot {
+            hit: match game.last_hit {
+                Some((cid, at)) if lively && cid == member.cid => (1.0 - since(at) / 0.3).max(0.0),
+                _ => 0.0,
+            },
+            place_fresh: lively && member.out_at.is_some_and(|at| since(at) < 0.25),
             name: &member.name,
             matrix: member.matrix.as_ref(),
             red_bar: member.red_bar,
@@ -1166,6 +1313,17 @@ fn settings_lines(config: &AppConfig) -> Vec<String> {
                 ["None", "Standard", "Partial", "Vertical", "Full"]
                     [usize::from(config.grid_style.min(4))]
             ),
+            SettingItem::Effects => format!(
+                "{}: {}",
+                item.label(),
+                ["Off", "Calm", "Full"][usize::from(config.effects.min(2))]
+            ),
+            SettingItem::Shake => format!("{}: {}", item.label(), config.shake_pct),
+            SettingItem::Countdown => format!(
+                "{}: {}",
+                item.label(),
+                if config.countdown { "On" } else { "Off" }
+            ),
             SettingItem::JstrisProfile => format!("{} (Enter)", item.label()),
             SettingItem::MoveLeft => format!("{}: {}", item.label(), keycode_label(move_left)),
             SettingItem::MoveRight => format!("{}: {}", item.label(), keycode_label(move_right)),
@@ -1245,6 +1403,13 @@ fn adjust_setting(config: &mut AppConfig, item: SettingItem, direction: i32) {
         SettingItem::Grid => {
             config.grid_style = (i32::from(config.grid_style) + direction).rem_euclid(5) as u8
         }
+        SettingItem::Effects => {
+            config.effects = (i32::from(config.effects) + direction).rem_euclid(3) as u8
+        }
+        SettingItem::Shake => {
+            config.shake_pct = clamp_u64(u64::from(config.shake_pct), delta * 25, 0, 200) as u8
+        }
+        SettingItem::Countdown => config.countdown = !config.countdown,
         SettingItem::JstrisProfile => config.apply_jstris_profile(),
         _ => {}
     }

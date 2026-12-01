@@ -99,6 +99,9 @@ pub enum SettingItem {
     RotationSound,
     Ghost,
     Grid,
+    Effects,
+    Shake,
+    Countdown,
     JstrisProfile,
     MoveLeft,
     MoveRight,
@@ -123,6 +126,9 @@ impl SettingItem {
             SettingItem::RotationSound => "Rotation sound",
             SettingItem::Ghost => "Ghost piece",
             SettingItem::Grid => "Grid",
+            SettingItem::Effects => "Effects",
+            SettingItem::Shake => "Shake (%)",
+            SettingItem::Countdown => "READY / GO",
             SettingItem::JstrisProfile => "Apply Jstris profile",
             SettingItem::MoveLeft => "Move Left",
             SettingItem::MoveRight => "Move Right",
@@ -151,7 +157,7 @@ impl SettingItem {
     }
 }
 
-pub const SETTINGS_ITEMS: [SettingItem; 19] = [
+pub const SETTINGS_ITEMS: [SettingItem; 22] = [
     SettingItem::Das,
     SettingItem::Arr,
     SettingItem::RefHz,
@@ -161,6 +167,9 @@ pub const SETTINGS_ITEMS: [SettingItem; 19] = [
     SettingItem::RotationSound,
     SettingItem::Ghost,
     SettingItem::Grid,
+    SettingItem::Effects,
+    SettingItem::Shake,
+    SettingItem::Countdown,
     SettingItem::JstrisProfile,
     SettingItem::MoveLeft,
     SettingItem::MoveRight,
