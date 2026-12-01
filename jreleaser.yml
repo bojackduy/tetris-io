@@ -1,6 +1,6 @@
 project:
   name: tetris-io
-  version: 0.2.2
+  version: 0.3.0
   description: Terminal-based Tetris game
   longDescription: |
     A modern Tetris implementation in Rust featuring SRS rotation,
