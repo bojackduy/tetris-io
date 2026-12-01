@@ -1,14 +1,16 @@
 //! Cached, nonblocking gameplay audio. Asset credits are in `assets/audio/README.md`.
 
 use std::f32::consts::TAU;
-use std::io::Cursor;
+use std::fs::File;
+use std::io::{BufReader, Cursor};
 use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rodio::buffer::SamplesBuffer;
 use rodio::source::Amplify;
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Source};
+use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 
 const SAMPLE_RATE: NonZeroU32 = NonZeroU32::new(44_100).unwrap();
 // Verified from shipped Jstris replayer.js (RainforestSFXset) and game.js (loadSounds):
@@ -42,6 +44,15 @@ pub struct Audio {
     output: Option<MixerDeviceSink>,
     stream_failed: Arc<AtomicBool>,
     sounds: SoundBank,
+    music: Option<Music>,
+}
+
+/// Menu music: the player's own files when there are any, else the built-in loop.
+struct Music {
+    player: Player,
+    files: Vec<PathBuf>,
+    next_file: usize,
+    volume: u8,
 }
 
 impl Audio {
@@ -67,7 +78,22 @@ impl Audio {
             output,
             stream_failed,
             sounds,
+            music: None,
         }
+    }
+
+    /// Keeps the menu music playing or paused. Call it every frame: it is cheap
+    /// when nothing changes, and it queues the next track when one ends.
+    pub fn music(&mut self, playing: bool, volume: u8) {
+        if !self.available() {
+            return;
+        }
+        let Some(output) = &self.output else {
+            return;
+        };
+        self.music
+            .get_or_insert_with(|| Music::new(Player::connect_new(output.mixer()), music_files()))
+            .update(playing, volume);
     }
 
     pub fn available(&self) -> bool {
@@ -93,6 +119,185 @@ impl Default for Audio {
     fn default() -> Self {
         Self::new()
     }
+}
+
+impl Music {
+    fn new(player: Player, files: Vec<PathBuf>) -> Self {
+        player.pause();
+        Self {
+            player,
+            files,
+            next_file: 0,
+            volume: u8::MAX,
+        }
+    }
+
+    fn update(&mut self, playing: bool, volume: u8) {
+        if !playing || volume == 0 {
+            if !self.player.is_paused() {
+                self.player.pause();
+            }
+            return;
+        }
+        if self.volume != volume {
+            self.volume = volume;
+            // Music sits under the sound effects.
+            self.player
+                .set_volume(f32::from(volume.min(100)) / 100.0 * 0.6);
+        }
+        if self.player.empty() {
+            self.queue_next();
+        }
+        if self.player.is_paused() {
+            self.player.play();
+        }
+    }
+
+    fn queue_next(&mut self) {
+        // The player's files in name order, one after another, then around again.
+        for _ in 0..self.files.len() {
+            let path = &self.files[self.next_file % self.files.len()];
+            self.next_file += 1;
+            if let Some(decoder) = File::open(path)
+                .ok()
+                .and_then(|file| Decoder::try_from(BufReader::new(file)).ok())
+            {
+                self.player.append(decoder);
+                return;
+            }
+        }
+        self.player.append(menu_loop());
+    }
+}
+
+/// Where the player can put their own menu music:
+/// `~/.config/tetris-io/music` (`%APPDATA%\tetris-io\music` on Windows).
+pub fn music_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join("tetris-io").join("music"))
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .map(|base| base.join("tetris-io").join("music"))
+    }
+}
+
+fn music_files() -> Vec<PathBuf> {
+    music_dir().map_or_else(Vec::new, |dir| music_files_in(&dir))
+}
+
+fn music_files_in(dir: &std::path::Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| {
+                    matches!(ext.to_ascii_lowercase().as_str(), "mp3" | "ogg" | "wav")
+                })
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// The built-in menu music: an original 8-bar loop, about 17 seconds, made
+/// here from sine tones (A minor: Am F C G | Am F Dm E at 112 bpm).
+fn menu_loop() -> SamplesBuffer {
+    const BPM: f32 = 112.0;
+    let rate = SAMPLE_RATE.get() as f32;
+    let beat = 60.0 / BPM;
+    let bars = 8;
+    let total = (rate * beat * 4.0 * bars as f32) as usize;
+    let mut mix = vec![0.0_f32; total];
+    let midi = |note: i32| 440.0 * 2.0_f32.powf((note - 69) as f32 / 12.0);
+    let mut note = |start_beats: f32, beats: f32, pitch: i32, level: f32, decay: f32| {
+        let start = (start_beats * beat * rate) as usize;
+        let length = (beats * beat * rate) as usize;
+        let frequency = midi(pitch);
+        for frame in 0..length {
+            let at = start + frame;
+            if at >= total {
+                break;
+            }
+            let time = frame as f32 / rate;
+            let attack = (time / 0.01).min(1.0);
+            let release = ((length - frame) as f32 / (rate * 0.03)).min(1.0);
+            let phase = TAU * frequency * time;
+            let wave = phase.sin() + 0.3 * (2.0 * phase).sin() + 0.1 * (3.0 * phase).sin();
+            mix[at] += wave * level * attack * release * (-decay * time).exp();
+        }
+    };
+    // Chords as MIDI notes: root (bass octave), then the triad for the arpeggio.
+    let chords: [(i32, [i32; 3]); 8] = [
+        (45, [57, 60, 64]), // Am
+        (41, [53, 57, 60]), // F
+        (48, [55, 60, 64]), // C
+        (43, [55, 59, 62]), // G
+        (45, [57, 60, 64]), // Am
+        (41, [53, 57, 60]), // F
+        (50, [57, 62, 65]), // Dm
+        (40, [56, 59, 64]), // E
+    ];
+    for (bar, (bass, triad)) in chords.iter().enumerate() {
+        let at = bar as f32 * 4.0;
+        note(at, 2.0, *bass, 0.22, 1.2);
+        note(at + 2.0, 2.0, *bass, 0.18, 1.2);
+        // Eighth-note arpeggio: up and back down the triad, an octave reach in the middle.
+        let pattern = [
+            triad[0],
+            triad[1],
+            triad[2],
+            triad[0] + 12,
+            triad[2],
+            triad[1],
+            triad[2],
+            triad[1],
+        ];
+        for (step, pitch) in pattern.iter().enumerate() {
+            note(at + step as f32 * 0.5, 0.5, *pitch, 0.07, 6.0);
+        }
+    }
+    // The tune: (beat, length in beats, MIDI note).
+    let tune: [(f32, f32, i32); 22] = [
+        (0.0, 1.5, 76),
+        (1.5, 0.5, 74),
+        (2.0, 2.0, 72),
+        (4.0, 1.0, 72),
+        (5.0, 1.0, 74),
+        (6.0, 2.0, 76),
+        (8.0, 1.5, 79),
+        (9.5, 0.5, 76),
+        (10.0, 2.0, 72),
+        (12.0, 1.0, 74),
+        (13.0, 1.0, 71),
+        (14.0, 2.0, 67),
+        (16.0, 1.5, 76),
+        (17.5, 0.5, 77),
+        (18.0, 2.0, 76),
+        (20.0, 1.0, 72),
+        (21.0, 1.0, 69),
+        (22.0, 2.0, 72),
+        (24.0, 2.0, 74),
+        (26.0, 2.0, 77),
+        (28.0, 2.0, 76),
+        (30.0, 2.0, 71),
+    ];
+    for (at, beats, pitch) in tune {
+        note(at, beats, pitch, 0.11, 1.6);
+    }
+    let peak = mix
+        .iter()
+        .fold(0.0_f32, |max, s| max.max(s.abs()))
+        .max(f32::EPSILON);
+    for sample in &mut mix {
+        *sample *= 0.32 / peak;
+    }
+    SamplesBuffer::new(std::num::NonZeroU16::MIN, SAMPLE_RATE, mix)
 }
 
 struct SoundBank {
@@ -264,6 +469,97 @@ fn chime(notes: &[f32], note_seconds: f32, peak: f32) -> SamplesBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_loop_is_eight_bars_and_loops_without_a_click() {
+        let samples: Vec<f32> = menu_loop().collect();
+        let seconds = samples.len() as f32 / SAMPLE_RATE.get() as f32;
+        assert!(
+            (seconds - 8.0 * 4.0 * 60.0 / 112.0).abs() < 0.01,
+            "{seconds}"
+        );
+        let peak = samples.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        assert!(peak <= 0.3201 && peak > 0.2, "{peak}");
+        // The seam: last and first samples are both near silence.
+        assert!(samples[0].abs() < 0.01 && samples[samples.len() - 1].abs() < 0.01);
+    }
+
+    #[test]
+    fn music_plays_on_menus_pauses_for_games_and_follows_the_volume() {
+        let (player, _output) = Player::new();
+        let mut music = Music::new(player, Vec::new());
+        assert!(
+            music.player.is_paused() && music.player.empty(),
+            "silent until asked"
+        );
+        music.update(true, 40);
+        assert!(
+            !music.player.is_paused() && !music.player.empty(),
+            "menu: the loop plays"
+        );
+        assert!((music.player.volume() - 0.24).abs() < 1e-6);
+        music.update(false, 40);
+        assert!(music.player.is_paused(), "game: paused");
+        music.update(true, 40);
+        assert!(!music.player.is_paused(), "back on the menu: resumes");
+        music.update(true, 0);
+        assert!(music.player.is_paused(), "volume 0: off");
+        music.update(true, 100);
+        assert!((music.player.volume() - 0.6).abs() < 1e-6);
+    }
+
+    #[test]
+    fn unreadable_music_files_fall_back_to_the_built_in_loop() {
+        let (player, _output) = Player::new();
+        let broken =
+            std::env::temp_dir().join(format!("tetris-io-broken-{}.mp3", std::process::id()));
+        std::fs::write(&broken, b"not audio").unwrap();
+        let mut music = Music::new(player, vec![broken.clone()]);
+        music.update(true, 40);
+        std::fs::remove_file(&broken).unwrap();
+        assert_eq!(music.player.len(), 1, "the loop was queued instead");
+    }
+
+    #[test]
+    fn the_music_folder_takes_mp3_ogg_and_wav_in_name_order() {
+        let dir = std::env::temp_dir().join(format!("tetris-io-music-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["b.ogg", "a.MP3", "c.wav", "notes.txt", "cover.jpg"] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        let names: Vec<String> = music_files_in(&dir)
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, ["a.MP3", "b.ogg", "c.wav"]);
+    }
+
+    /// `MENU_WAV=out.wav cargo test --lib export_menu_loop -- --ignored`
+    #[test]
+    #[ignore = "writes a file"]
+    fn export_menu_loop() {
+        let path = std::env::var("MENU_WAV").expect("MENU_WAV");
+        let samples: Vec<f32> = menu_loop().collect();
+        let mut wav = Vec::new();
+        let data = (samples.len() * 2) as u32;
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&SAMPLE_RATE.get().to_le_bytes());
+        wav.extend_from_slice(&(SAMPLE_RATE.get() * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data.to_le_bytes());
+        for s in samples {
+            wav.extend_from_slice(&((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+        }
+        std::fs::write(path, wav).unwrap();
+    }
     use std::time::Duration;
 
     fn cues() -> Vec<SoundCue> {
@@ -396,6 +692,7 @@ mod tests {
             output: None,
             stream_failed: Arc::new(AtomicBool::new(false)),
             sounds: SoundBank::new(),
+            music: None,
         };
         assert!(!audio.available());
         for cue in cues() {

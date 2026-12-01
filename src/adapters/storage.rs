@@ -30,6 +30,7 @@ pub struct StoredConfig {
     pub ref_hz: u32,
     pub effects: u8,
     pub shake_pct: u8,
+    pub music_volume: u8,
     pub countdown: bool,
     pub key_move_left: String,
     pub key_move_right: String,
@@ -68,7 +69,7 @@ impl SqliteStorage {
                         key_move_left, key_move_right, key_soft_drop, key_rotate_left,
                         key_rotate_right, key_rotate_180, key_hold, key_hard_drop, key_quit,
                         sound_volume, rotation_sound, ghost, grid_style, ref_hz,
-                        effects, shake, countdown
+                        effects, shake, countdown, music_volume
                  FROM config WHERE id = 1",
             )
             .map_err(to_io_err)?;
@@ -100,6 +101,7 @@ impl SqliteStorage {
                 effects: row.get(22)?,
                 shake_pct: row.get(23)?,
                 countdown: row.get(24)?,
+                music_volume: row.get(25)?,
             })
         })
         .optional()
@@ -115,10 +117,10 @@ impl SqliteStorage {
                     key_move_left, key_move_right, key_soft_drop, key_rotate_left,
                     key_rotate_right, key_rotate_180, key_hold, key_hard_drop, key_quit,
                     sound_volume, rotation_sound, ghost, grid_style, ref_hz,
-                    effects, shake, countdown, profile_version
+                    effects, shake, countdown, music_volume, profile_version
                 ) VALUES (
                     1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                    ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, 2
+                    ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, 2
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     gravity_ms = excluded.gravity_ms,
@@ -146,6 +148,7 @@ impl SqliteStorage {
                     effects = excluded.effects,
                     shake = excluded.shake,
                     countdown = excluded.countdown,
+                    music_volume = excluded.music_volume,
                     profile_version = excluded.profile_version",
                 params![
                     config.gravity_ms,
@@ -173,6 +176,7 @@ impl SqliteStorage {
                     config.effects,
                     config.shake_pct,
                     config.countdown,
+                    config.music_volume,
                 ],
             )
             .map_err(to_io_err)?;
@@ -288,6 +292,7 @@ impl SqliteStorage {
                     effects INTEGER NOT NULL DEFAULT 2,
                     shake INTEGER NOT NULL DEFAULT 100,
                     countdown INTEGER NOT NULL DEFAULT 1,
+                    music_volume INTEGER NOT NULL DEFAULT 40,
                     profile_version INTEGER NOT NULL DEFAULT 2
                 );
                 CREATE TABLE IF NOT EXISTS high_scores (
@@ -319,6 +324,7 @@ impl SqliteStorage {
             ("effects", "INTEGER NOT NULL DEFAULT 2"),
             ("shake", "INTEGER NOT NULL DEFAULT 100"),
             ("countdown", "INTEGER NOT NULL DEFAULT 1"),
+            ("music_volume", "INTEGER NOT NULL DEFAULT 40"),
             ("profile_version", "INTEGER NOT NULL DEFAULT 1"),
         ] {
             if !columns.iter().any(|column| column == name) {

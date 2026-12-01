@@ -102,6 +102,7 @@ pub enum SettingItem {
     Dcd,
     SoftDropSpeed,
     SoundVolume,
+    MusicVolume,
     RotationSound,
     Ghost,
     Grid,
@@ -129,6 +130,7 @@ impl SettingItem {
             SettingItem::Dcd => "DCD (ms)",
             SettingItem::SoftDropSpeed => "Soft-drop speed",
             SettingItem::SoundVolume => "Sound volume (%)",
+            SettingItem::MusicVolume => "Menu music (%)",
             SettingItem::RotationSound => "Rotation sound",
             SettingItem::Ghost => "Ghost piece",
             SettingItem::Grid => "Grid",
@@ -157,7 +159,9 @@ impl SettingItem {
             | SettingItem::Dcd
             | SettingItem::SoftDropSpeed
             | SettingItem::JstrisProfile => "HANDLING",
-            SettingItem::SoundVolume | SettingItem::RotationSound => "SOUND",
+            SettingItem::SoundVolume | SettingItem::MusicVolume | SettingItem::RotationSound => {
+                "SOUND"
+            }
             SettingItem::Ghost
             | SettingItem::Grid
             | SettingItem::Effects
@@ -183,7 +187,7 @@ impl SettingItem {
     }
 }
 
-pub const SETTINGS_ITEMS: [SettingItem; 22] = [
+pub const SETTINGS_ITEMS: [SettingItem; 23] = [
     SettingItem::Das,
     SettingItem::Arr,
     SettingItem::RefHz,
@@ -191,6 +195,7 @@ pub const SETTINGS_ITEMS: [SettingItem; 22] = [
     SettingItem::SoftDropSpeed,
     SettingItem::JstrisProfile,
     SettingItem::SoundVolume,
+    SettingItem::MusicVolume,
     SettingItem::RotationSound,
     SettingItem::Ghost,
     SettingItem::Grid,

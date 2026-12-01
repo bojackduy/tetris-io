@@ -63,6 +63,13 @@ A modern Tetris implementation with Jstris-style handling and rules: a determini
 In menus the arrow keys move and adjust, and so do vim's `h` `j` `k` `l`. Moving the
 highlight ticks and opening a page chimes, at the Sound volume from Settings.
 
+## Menu music
+
+The menus play an original built-in loop; it stops when a game starts. Settings → Menu
+music sets its volume (0 turns it off). To hear your own music instead, put `.mp3`, `.ogg`
+or `.wav` files in `~/.config/tetris-io/music/` (`%APPDATA%\tetris-io\music\` on
+Windows); they play in name order, then repeat. The game ships no third-party music.
+
 Keys can be rebound in Settings.
 
 ## Architecture

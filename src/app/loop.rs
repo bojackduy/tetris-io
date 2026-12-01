@@ -196,7 +196,7 @@ impl TraceLogger {
 
 pub fn run() -> io::Result<()> {
     let mut trace = TraceLogger::from_args()?;
-    let audio = Audio::new();
+    let mut audio = Audio::new();
     let mut stdout = io::stdout();
     enable_raw_mode()?;
     let _cleanup = CleanupGuard;
@@ -940,6 +940,9 @@ pub fn run() -> io::Result<()> {
             }
         }
 
+        // Music plays on the menu pages and stops for a game.
+        audio.music(is_page(app.screen), app.config.music_volume);
+
         // Render immediately on any input or piece movement (matches Jstris's
         // synchronous redraw on move); throttle only idle clock ticks to frame_ms.
         if !dirty && now.duration_since(last_render) < Duration::from_millis(app.config.frame_ms) {
@@ -1394,6 +1397,7 @@ fn settings_rows(config: &AppConfig) -> Vec<SettingRow> {
                     .replace(" (", " ")
                     .replace(" cells/s)", "/s"),
                 SettingItem::SoundVolume => config.sound_volume.to_string(),
+                SettingItem::MusicVolume => config.music_volume.to_string(),
                 SettingItem::RotationSound => on_off(config.rotation_sound),
                 SettingItem::Ghost => on_off(config.ghost),
                 SettingItem::Grid => ["None", "Standard", "Partial", "Vertical", "Full"]
@@ -1421,6 +1425,7 @@ fn settings_rows(config: &AppConfig) -> Vec<SettingRow> {
                 value,
                 gauge: match item {
                     SettingItem::SoundVolume => Some(f32::from(config.sound_volume) / 100.0),
+                    SettingItem::MusicVolume => Some(f32::from(config.music_volume) / 100.0),
                     SettingItem::Shake => Some(f32::from(config.shake_pct) / 200.0),
                     _ => None,
                 },
@@ -1457,6 +1462,9 @@ fn adjust_setting(config: &mut AppConfig, item: SettingItem, direction: i32) {
         }
         SettingItem::SoundVolume => {
             config.sound_volume = clamp_u64(u64::from(config.sound_volume), delta * 5, 0, 100) as u8
+        }
+        SettingItem::MusicVolume => {
+            config.music_volume = clamp_u64(u64::from(config.music_volume), delta * 5, 0, 100) as u8
         }
         SettingItem::RotationSound => config.rotation_sound = !config.rotation_sound,
         SettingItem::Ghost => config.ghost = !config.ghost,

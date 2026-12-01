@@ -84,6 +84,7 @@ impl Storage {
             ref_hz: stored.ref_hz.min(1000),
             effects: stored.effects.min(2),
             shake_pct: stored.shake_pct.min(200),
+            music_volume: stored.music_volume.min(100),
             countdown: stored.countdown,
             key_bindings,
         };
@@ -120,6 +121,7 @@ impl Storage {
             ref_hz: config.ref_hz,
             effects: config.effects,
             shake_pct: config.shake_pct,
+            music_volume: config.music_volume,
             countdown: config.countdown,
             key_move_left: keycode_to_storage(move_left),
             key_move_right: keycode_to_storage(move_right),

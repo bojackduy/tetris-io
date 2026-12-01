@@ -20,6 +20,8 @@ pub struct AppConfig {
     pub effects: u8,
     /// Board shake and bounce strength in percent (0 = none).
     pub shake_pct: u8,
+    /// Menu music volume in percent (0 = off).
+    pub music_volume: u8,
     /// READY / GO before solo games (multiplayer rounds always count down).
     pub countdown: bool,
     pub key_bindings: KeyBindings,
@@ -45,6 +47,7 @@ impl Default for AppConfig {
             ref_hz: 60,
             effects: 2,
             shake_pct: 100,
+            music_volume: 40,
             countdown: true,
             key_bindings: KeyBindings::default(),
         }
@@ -58,12 +61,15 @@ impl AppConfig {
         let ref_hz = self.ref_hz;
         // Presentation choices are not part of the Jstris handling profile.
         let (effects, shake_pct, countdown) = (self.effects, self.shake_pct, self.countdown);
+        let (sound_volume, music_volume) = (self.sound_volume, self.music_volume);
         *self = Self::default();
         self.key_bindings = bindings;
         self.ref_hz = ref_hz;
         self.effects = effects;
         self.shake_pct = shake_pct;
         self.countdown = countdown;
+        self.sound_volume = sound_volume;
+        self.music_volume = music_volume;
     }
 
     pub fn soft_drop_label(&self) -> String {
