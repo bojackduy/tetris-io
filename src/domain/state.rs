@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 use super::board::{BOARD_HEIGHT, BOARD_WIDTH, Board, DEADLINE_Y, PLAY_HEIGHT};
 use super::garbage::{GarbageChunk, GarbageConfig, GarbageQueue};
@@ -177,7 +177,7 @@ impl GameState {
         for i in 0..lines {
             let row = BOARD_HEIGHT - 1 - i as usize;
             self.garbage_rows[row] = true;
-            let hole = rng.gen_range(0..BOARD_WIDTH);
+            let hole = rng.random_range(0..BOARD_WIDTH);
             for x in 0..BOARD_WIDTH {
                 if x != hole {
                     self.board
@@ -228,7 +228,7 @@ impl GameState {
         if lines == 0 {
             return;
         }
-        let hole = self.garbage_rng.gen_range(0..BOARD_WIDTH);
+        let hole = self.garbage_rng.random_range(0..BOARD_WIDTH);
         self.garbage_queue.push(GarbageChunk {
             lines,
             hole,

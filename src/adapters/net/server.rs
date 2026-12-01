@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +21,9 @@ const MAX_FRAME_BYTES: usize = 4096;
 struct Hub {
     room: Room,
     peers: HashMap<u32, Sender<Frame>>,
+    /// Connections the room turned away (another version): they hear only
+    /// what is addressed to them, until they hang up.
+    refused: HashSet<u32>,
     epoch: Instant,
 }
 
@@ -34,8 +37,9 @@ impl Hub {
             let frame = out.msg.encode();
             for (cid, peer) in &self.peers {
                 let wanted = match out.to {
-                    To::All => true,
                     To::One(target) => target == *cid,
+                    _ if self.refused.contains(cid) => false,
+                    To::All => true,
                     To::AllExcept(skip) => skip != *cid,
                 };
                 if wanted {
@@ -74,6 +78,7 @@ impl RoomServer {
         let hub = Arc::new(Mutex::new(Hub {
             room: Room::with_reserved_host(conf, seed),
             peers: HashMap::new(),
+            refused: HashSet::new(),
             epoch: Instant::now(),
         }));
         let host_key = format!("{:032x}", rand::random::<u128>());
@@ -229,11 +234,15 @@ fn serve(stream: TcpStream, hub: &Mutex<Hub>, stop: &AtomicBool, host_key: &str)
             let mut hub = lock(hub);
             let now = hub.now_ms();
             let outs = hub.room.handle(cid, msg, now);
+            if !hub.room.has_member(cid) {
+                hub.refused.insert(cid);
+            }
             hub.dispatch(outs);
         }
     });
     let mut hub = lock(hub);
     hub.peers.remove(&cid);
+    hub.refused.remove(&cid);
     let now = hub.now_ms();
     let outs = hub.room.leave(cid, now);
     hub.dispatch(outs);

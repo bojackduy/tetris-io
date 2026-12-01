@@ -13,6 +13,7 @@ use crate::adapters::net::{
 };
 use crate::app::config::AppConfig;
 use crate::application::gameplay::{advance_sim_state, frame_dt_ms};
+use crate::application::model::VersionGap;
 use crate::application::session::NetSessionState;
 use crate::domain::board::VISIBLE_START_Y;
 use crate::domain::command::Command;
@@ -77,6 +78,8 @@ pub enum RoomEvent {
     RoundStarted,
     RoundEnded,
     Closed(String),
+    /// The room runs another version; the connection should be dropped.
+    VersionMismatch(VersionGap),
     Changed,
 }
 
@@ -246,10 +249,14 @@ impl NetRoom {
     ) {
         let mut event = Some(RoomEvent::Changed);
         match msg {
-            ServerMsg::Welcome { cid, version } => {
+            ServerMsg::Welcome { cid, version, app } => {
                 self.my_cid = cid;
                 if version != PROTOCOL_VERSION {
-                    self.notice = Some("Host runs a different tetris-io version".to_string());
+                    events.push(RoomEvent::VersionMismatch(VersionGap {
+                        host_newer: version > PROTOCOL_VERSION,
+                        host_app: app,
+                    }));
+                    return;
                 }
             }
             ServerMsg::RoomJoined { host, conf, .. } => {

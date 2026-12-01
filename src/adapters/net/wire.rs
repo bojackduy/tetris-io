@@ -6,7 +6,11 @@
 use serde_json::{Map, Value, json};
 
 /// 2: rounds begin with the 1.8 s READY / GO, which every client must share.
-pub const PROTOCOL_VERSION: u32 = 2;
+/// 3: rand 0.10 deals different pieces from the same round seed.
+pub const PROTOCOL_VERSION: u32 = 3;
+/// This build's version, sent with the welcome so a refused player can be told
+/// which version the room runs.
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const ROWS: usize = 20;
 pub const COLS: usize = 10;
 pub const NAME_MAX_CHARS: usize = 15;
@@ -94,6 +98,8 @@ pub enum ServerMsg {
     Welcome {
         cid: u32,
         version: u32,
+        /// The host's tetris-io version; rooms before 0.3.4 do not send it.
+        app: Option<String>,
     },
     RoomJoined {
         rc: u8,
@@ -275,8 +281,8 @@ fn snapshot_frame(rc: u8, red_bar: u8, matrix: &Matrix) -> Frame {
 impl ServerMsg {
     pub fn encode(&self) -> Frame {
         match self {
-            Self::Welcome { cid, version } => {
-                text(json!({"t": T_WELCOME, "cid": cid, "v": version}))
+            Self::Welcome { cid, version, app } => {
+                text(json!({"t": T_WELCOME, "cid": cid, "v": version, "av": app}))
             }
             Self::RoomJoined { rc, host, conf } => text(json!({
                 "t": T_ROOM_JOINED, "rc": rc, "h": host,
@@ -342,6 +348,7 @@ impl ServerMsg {
             T_WELCOME => Self::Welcome {
                 cid: u32_of(&v, "cid")?,
                 version: u32_of(&v, "v")?,
+                app: v.get("av").and_then(Value::as_str).map(str::to_string),
             },
             T_ROOM_JOINED => {
                 let conf = v.get("conf")?;

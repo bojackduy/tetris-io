@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use crate::domain::timing::READY_GO_MS;
 
 use super::wire::{
-    ClientMsg, PROTOCOL_VERSION, PlayerInfo, ResultRow, RoomConf, ServerMsg, clean_name,
+    APP_VERSION, ClientMsg, PROTOCOL_VERSION, PlayerInfo, ResultRow, RoomConf, ServerMsg,
+    clean_name,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +167,7 @@ impl Room {
                 ServerMsg::Welcome {
                     cid,
                     version: PROTOCOL_VERSION,
+                    app: Some(APP_VERSION.to_string()),
                 },
             ),
             one(
@@ -192,6 +194,10 @@ impl Room {
             });
         }
         Ok((cid, out))
+    }
+
+    pub fn has_member(&self, cid: u32) -> bool {
+        self.members.contains_key(&cid)
     }
 
     pub fn leave(&mut self, cid: u32, now_ms: u64) -> Vec<Out> {
@@ -222,6 +228,23 @@ impl Room {
             return Vec::new();
         }
         match msg {
+            ClientMsg::Name { version, .. } if version != PROTOCOL_VERSION => {
+                // Another version deals other pieces from the same seed, so the
+                // player leaves the room and is told why. The text shows in the
+                // lobby of the old versions too.
+                let mut out = self.leave(cid, now_ms);
+                let text = if version < PROTOCOL_VERSION {
+                    format!(
+                        "This room runs tetris-io {APP_VERSION}. Update: npm i -g @bojackduy/tetris-io"
+                    )
+                } else {
+                    format!(
+                        "This room runs an older tetris-io ({APP_VERSION}). Ask the host to update."
+                    )
+                };
+                out.push(one(cid, ServerMsg::Notice { text }));
+                out
+            }
             ClientMsg::Name { name, .. } => {
                 let name = clean_name(&name);
                 if name.is_empty() {

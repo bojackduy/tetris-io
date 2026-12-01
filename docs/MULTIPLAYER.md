@@ -32,6 +32,12 @@ tunnels do not drop an idle lobby. Frames above 4 KiB are refused by the host.
 The player who runs the room connects with a secret path only that process knows; no
 other connection can become host, whatever order they arrive in.
 
+Players must run the same protocol version (3 since tetris-io 0.3.4, when rand 0.10
+started dealing different pieces from the same seed). A joiner whose Set name carries
+another `v` leaves the room at once and gets a Notice saying which version the room runs;
+from then on the host sends it nothing else. A joiner whose Welcome carries another `v`
+hangs up and shows a popup with the update commands.
+
 ## Messages
 
 Text frames are JSON objects with a numeric type `t`. The ids and the two binary
@@ -42,7 +48,7 @@ layouts are Jstris's (`Live.handleResponse`, `Live.onMessage`, `Live.sendAttack`
 
 | `t` | Meaning | Fields |
 | --- | --- | --- |
-| 1 | Welcome | `cid` your id, `v` protocol version |
+| 1 | Welcome | `cid` your id, `v` protocol version, `av` the host's tetris-io version (from 0.3.4) |
 | 12 | Room joined | `rc` your slot, `h` host cid, `conf` `{gdm, gDelay, sg, max}` |
 | 4 | Room state | `players` `{cid: {n, rc, w, pl, p}}`, `h`, `play`, `gid` |
 | 2 | Player joined | `cid`, `n` name, `rc`, `w` wins, `pl` playing, `p` place |

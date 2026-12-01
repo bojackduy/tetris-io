@@ -996,6 +996,105 @@ pub fn render_save_score(frame: &mut Frame, view: &SaveView, anim: ScreenAnim) {
 
 // ------------------------------------------------------------------ overlays
 
+/// Over the join page: the room runs another tetris-io version, and how to fix it.
+pub fn render_version_gap(frame: &mut Frame, host_newer: bool, host_app: Option<&str>) {
+    let ours = env!("CARGO_PKG_VERSION");
+    let room = host_app.map_or_else(
+        || "This room runs an older tetris-io.".to_string(),
+        |v| format!("This room runs tetris-io {v}."),
+    );
+    let (title, lines): (&str, Vec<(String, Rgb, bool)>) = if host_newer {
+        (
+            "UPDATE NEEDED",
+            vec![
+                (room.clone(), WHITE, true),
+                (
+                    format!("You have {ours}. Update, then join again:"),
+                    SOFT,
+                    false,
+                ),
+                (String::new(), SOFT, false),
+                (
+                    "npm install -g @bojackduy/tetris-io@latest".into(),
+                    WARN,
+                    true,
+                ),
+                ("cargo install tetris-io".into(), WARN, true),
+                (
+                    "or github.com/bojackduy/tetris-io/releases".into(),
+                    DIM,
+                    false,
+                ),
+            ],
+        )
+    } else {
+        (
+            "VERSION MISMATCH",
+            vec![
+                (room.clone(), WHITE, true),
+                (
+                    format!("You have {ours}. Ask the host to update:"),
+                    SOFT,
+                    false,
+                ),
+                (String::new(), SOFT, false),
+                (
+                    "npm install -g @bojackduy/tetris-io@latest".into(),
+                    WARN,
+                    true,
+                ),
+                ("cargo install tetris-io".into(), WARN, true),
+                (
+                    "Players need the same version to share pieces.".into(),
+                    DIM,
+                    false,
+                ),
+            ],
+        )
+    };
+    let area = frame.area();
+    let width = 52.min(area.width.saturating_sub(2));
+    let height = (lines.len() as u16 + 4).min(area.height);
+    let rect = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
+    let inner = overlay_panel(frame, rect, title, WARN);
+    if inner.is_empty() {
+        return;
+    }
+    let buf = frame.buffer_mut();
+    for (i, (line, color, bold)) in lines.iter().enumerate() {
+        let y = inner.y + 1 + i as u16;
+        if y >= inner.bottom() {
+            return;
+        }
+        text(
+            buf,
+            inner,
+            i32::from(inner.x),
+            i32::from(y),
+            line,
+            *color,
+            *bold,
+        );
+    }
+    let y = inner.bottom() - 1;
+    if y > inner.y + lines.len() as u16 {
+        text(
+            buf,
+            inner,
+            i32::from(inner.x),
+            i32::from(y),
+            "any key: OK",
+            DIM,
+            false,
+        );
+    }
+}
+
 /// A panel over the game: a coloured title bar on a dark slab. Returns the
 /// space under the title.
 pub fn overlay_panel(frame: &mut Frame, rect: Rect, title: &str, color: Rgb) -> Rect {

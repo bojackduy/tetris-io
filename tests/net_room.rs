@@ -110,6 +110,7 @@ fn text_frames_carry_jstris_type_ids_and_round_trip() {
         ServerMsg::Welcome {
             cid: 4,
             version: PROTOCOL_VERSION,
+            app: Some("0.3.4".to_string()),
         },
         ServerMsg::RoomJoined {
             rc: 2,
@@ -268,7 +269,8 @@ fn joining_announces_the_player_and_first_player_hosts() {
         [
             ServerMsg::Welcome {
                 cid: a,
-                version: PROTOCOL_VERSION
+                version: PROTOCOL_VERSION,
+                app: Some(env!("CARGO_PKG_VERSION").to_string())
             },
             ServerMsg::RoomJoined {
                 rc: 0,
@@ -288,7 +290,7 @@ fn joining_announces_the_player_and_first_player_hosts() {
         b,
         ClientMsg::Name {
             name: "  Duy\u{7} the very long name  ".to_string(),
-            version: 1,
+            version: PROTOCOL_VERSION,
         },
         0,
     );
@@ -299,6 +301,63 @@ fn joining_announces_the_player_and_first_player_hosts() {
             name: "Duy the very lo".to_string()
         }]
     );
+}
+
+#[test]
+fn a_welcome_from_a_room_before_0_3_4_has_no_app_version() {
+    let old = Frame::Text(r#"{"t":1,"cid":3,"v":2}"#.to_string());
+    assert_eq!(
+        ServerMsg::decode(&old),
+        Some(ServerMsg::Welcome {
+            cid: 3,
+            version: 2,
+            app: None
+        })
+    );
+}
+
+#[test]
+fn a_player_on_another_version_leaves_the_room_and_is_told_why() {
+    let (mut room, cids) = room_with(2);
+    let (host, old) = (cids[0], cids[1]);
+    let outs = room.handle(
+        old,
+        ClientMsg::Name {
+            name: "Old".to_string(),
+            version: PROTOCOL_VERSION - 1,
+        },
+        0,
+    );
+    assert!(!room.has_member(old));
+    assert!(sent_to(&outs, host).contains(&ServerMsg::PlayerLeft { cid: old }));
+    let told = sent_to(&outs, old);
+    let Some(ServerMsg::Notice { text }) = told.last() else {
+        panic!("no notice: {told:?}");
+    };
+    assert!(
+        text.contains(env!("CARGO_PKG_VERSION")) && text.contains("npm i -g"),
+        "{text}"
+    );
+    // A round needs two players: the refused one does not count.
+    assert!(
+        room.handle(host, ClientMsg::Start, 0)
+            .iter()
+            .all(|out| !matches!(out.msg, ServerMsg::RoundStart { .. }))
+    );
+
+    let (mut room, cids) = room_with(1);
+    let outs = room.handle(
+        cids[0],
+        ClientMsg::Name {
+            name: "Future".to_string(),
+            version: PROTOCOL_VERSION + 1,
+        },
+        0,
+    );
+    let Some(ServerMsg::Notice { text }) = sent_to(&outs, cids[0]).last().cloned() else {
+        panic!("no notice");
+    };
+    assert!(text.contains("Ask the host to update"), "{text}");
 }
 
 #[test]
@@ -412,7 +471,7 @@ fn places_count_up_from_the_bottom_and_last_player_wins() {
         c[1],
         ClientMsg::Name {
             name: "Mid".to_string(),
-            version: 1,
+            version: PROTOCOL_VERSION,
         },
         0,
     );
@@ -770,6 +829,50 @@ fn three_players_play_a_round_over_real_websockets() {
         );
         sleep(Duration::from_millis(2));
     }
+}
+
+#[test]
+fn a_refused_player_hears_only_the_notice_over_real_websockets() {
+    let server = RoomServer::start_on(0, RoomConf::default(), 7).expect("server");
+    let port = server.port;
+    let mut host = Player::join(
+        &format!("ws://127.0.0.1:{port}{}", server.host_path()),
+        "Host",
+    );
+    // An old build: connects, then names itself with the previous protocol.
+    let old = NetClient::connect(parse_endpoint(&format!("127.0.0.1:{port}")).expect("address"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !matches!(old.try_recv(), Some(NetEvent::Connected)) {
+        assert!(Instant::now() < deadline, "no connection");
+        sleep(Duration::from_millis(2));
+    }
+    old.send(&ClientMsg::Name {
+        name: "Old".to_string(),
+        version: PROTOCOL_VERSION - 1,
+    });
+    host.wait(|m| matches!(m, ServerMsg::PlayerLeft { .. }));
+    host.client.send(&ClientMsg::Name {
+        name: "Renamed".to_string(),
+        version: PROTOCOL_VERSION,
+    });
+    host.wait(|m| matches!(m, ServerMsg::NameChanged { name, .. } if name == "Renamed"));
+    sleep(Duration::from_millis(100));
+
+    let mut heard = Vec::new();
+    while let Some(event) = old.try_recv() {
+        if let NetEvent::Msg(msg) = event {
+            heard.push(msg);
+        }
+    }
+    let notice = heard
+        .iter()
+        .position(|m| matches!(m, ServerMsg::Notice { .. }));
+    let notice = notice.unwrap_or_else(|| panic!("no notice in {heard:?}"));
+    assert!(
+        heard[notice + 1..].is_empty(),
+        "room traffic after the refusal: {:?}",
+        &heard[notice + 1..]
+    );
 }
 
 #[test]

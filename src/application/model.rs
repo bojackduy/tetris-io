@@ -8,11 +8,22 @@ pub struct PendingScore {
     pub mode: String,
 }
 
+/// A room turned out to run another tetris-io version.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionGap {
+    /// The room is newer than this build, so this player should update.
+    pub host_newer: bool,
+    /// The room's tetris-io version, when it says.
+    pub host_app: Option<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct AppState {
     pub screen: Screen,
     pub join_input: String,
     pub join_error: Option<String>,
+    /// Shown over the join page after a room of another version.
+    pub version_gap: Option<VersionGap>,
     pub name_input: String,
     pub pending_score: Option<PendingScore>,
     pub blitz_duration_secs: u64,
@@ -27,6 +38,7 @@ impl Default for AppState {
             screen: Screen::Menu { selected: 0 },
             join_input: String::new(),
             join_error: None,
+            version_gap: None,
             name_input: String::new(),
             pending_score: None,
             blitz_duration_secs: BLITZ_DEFAULT_SECS,

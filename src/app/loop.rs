@@ -15,7 +15,7 @@ use crate::adapters::render::{
 };
 use crate::adapters::screens::{
     LobbyPlayer, LobbyView, SaveView, ScoreRow, ScreenAnim, SettingRow, render_high_scores,
-    render_join, render_lobby, render_save_score, render_settings,
+    render_join, render_lobby, render_save_score, render_settings, render_version_gap,
 };
 use crate::domain::command::Command;
 use crate::domain::events::Event as GameEvent;
@@ -358,6 +358,7 @@ pub fn run() -> io::Result<()> {
                 screen,
                 join_input,
                 join_error,
+                version_gap,
                 name_input,
                 pending_score,
                 blitz_duration_secs,
@@ -558,6 +559,10 @@ pub fn run() -> io::Result<()> {
                     if let CrosstermEvent::Key(key) = ev
                         && matches!(key.kind, KeyEventKind::Press)
                     {
+                        // The update popup takes the first key, so nothing is typed by mistake.
+                        if version_gap.take().is_some() {
+                            continue;
+                        }
                         match reduce_join_input(join_input, join_error, to_ui_key(key.code)) {
                             JoinInputIntent::None => {}
                             JoinInputIntent::BackToMenu => {
@@ -819,13 +824,17 @@ pub fn run() -> io::Result<()> {
                             }
                         }
                         RoomEvent::Closed(reason) => closed = Some(reason),
+                        RoomEvent::VersionMismatch(gap) => {
+                            state.version_gap = Some(gap);
+                            closed = Some(String::new());
+                        }
                         RoomEvent::Changed => {}
                     }
                 }
             }
             if let Some(reason) = closed {
                 *net = None;
-                state.join_error = Some(reason);
+                state.join_error = Some(reason).filter(|reason| !reason.is_empty());
                 state.screen = Screen::NetJoinInput;
             }
 
@@ -990,6 +999,9 @@ pub fn run() -> io::Result<()> {
                 }
                 Screen::NetJoinInput => {
                     render_join(f, &app.join_input, app.join_error.as_deref(), anim);
+                    if let Some(gap) = &app.version_gap {
+                        render_version_gap(f, gap.host_newer, gap.host_app.as_deref());
+                    }
                 }
                 Screen::NetLobby { renaming } => {
                     if let Some(room) = &app.net {
