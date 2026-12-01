@@ -117,3 +117,15 @@ workflow by hand on a branch.
 
 - **Core-first**: The game engine is pure and deterministic, making it easy to test and extend
 - **UI-agnostic core**: The core logic knows nothing about rendering, enabling future frontends
+
+## License
+
+Copyright (C) 2026 Duyyy123
+
+tetris-io is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License as published by the Free Software Foundation, either
+version 3 of the License, or (at your option) any later version. It comes with no warranty.
+The full text is in [LICENSE](LICENSE).
+
+Versions up to 0.3.2 were released under the MIT license. The bundled sounds have their own
+terms: see [assets/audio/README.md](assets/audio/README.md).

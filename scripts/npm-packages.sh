@@ -33,6 +33,9 @@ for row in "${platforms[@]}"; do
     binary=tetris-io
     chmod +x "$dir/bin/$binary"
   fi
+  # The archive carries a LICENSE beside the binary; in the package it sits at the top.
+  rm -f "$dir/bin/LICENSE"
+  cp "$root/LICENSE" "$dir/LICENSE"
   # npm shows a package without a README as empty.
   printf '# @bojackduy/tetris-io-%s\n\nThe %s %s binary of [tetris-io](%s), Tetris for the terminal.\nInstall the main package instead: `npm install -g @bojackduy/tetris-io`.\n' \
     "$suffix" "$os" "$cpu" "$homepage" > "$dir/README.md"
@@ -41,7 +44,7 @@ for row in "${platforms[@]}"; do
   "name": "@bojackduy/tetris-io-$suffix",
   "version": "$version",
   "description": "Platform binary for tetris-io, the terminal Tetris game. Install @bojackduy/tetris-io instead.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "homepage": "$homepage",
   "repository": {
     "type": "git",
@@ -65,7 +68,7 @@ chmod +x "$out/tetris-io/bin/tetris-io.js"
 # they work on npmjs.com.
 sed -E \
   -e 's#\]\((docs/media/[^)]*)\)#](https://raw.githubusercontent.com/bojackduy/tetris-io/main/\1)#g' \
-  -e 's#\]\((docs/[^)]*)\)#](https://github.com/bojackduy/tetris-io/blob/main/\1)#g' \
+  -e 's#\]\(((docs|assets)/[^)]*|LICENSE)\)#](https://github.com/bojackduy/tetris-io/blob/main/\1)#g' \
   "$root/README.md" > "$out/tetris-io/README.md"
 cp "$root/LICENSE" "$out/tetris-io/LICENSE"
 cat > "$out/tetris-io/package.json" << JSON
@@ -83,7 +86,7 @@ cat > "$out/tetris-io/package.json" << JSON
     "url": "git+https://github.com/bojackduy/tetris-io.git"
   },
   "keywords": ["tetris", "terminal", "tui", "cli", "game", "jstris", "multiplayer", "terminal-game", "rust", "ratatui"],
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "optionalDependencies": {
 $dependencies
   }

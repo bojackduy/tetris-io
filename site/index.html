@@ -45,7 +45,7 @@
   "installUrl": "https://www.npmjs.com/package/@bojackduy/tetris-io",
   "codeRepository": "https://github.com/bojackduy/tetris-io",
   "programmingLanguage": "Rust",
-  "license": "https://opensource.org/licenses/MIT",
+  "license": "https://www.gnu.org/licenses/agpl-3.0.html",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "author": { "@type": "Person", "name": "bojackduy", "url": "https://github.com/bojackduy" }
@@ -76,12 +76,17 @@ a:hover { color: var(--ink); }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 code, kbd { font: inherit; }
 kbd { color: var(--ink); background: var(--field); padding: 0 .6ch; }
-.page { width: min(100% - 4ch, 96ch); margin: 0 auto; padding: 2.5rem 0 6rem; }
+.page { width: min(100% - 4ch, 96ch); margin: 0 auto; padding: 2.5rem 0 6rem; position: relative; z-index: 1; }
+/* Dim tetrominoes falling through the empty margins, as behind the game's menu. */
+#rain { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+/* Sparks thrown by a copy button. */
+.spark { position: fixed; z-index: 3; pointer-events: none; font-weight: 700; line-height: 1; }
 
 /* ---- header: logo and pitch --------------------------------------------- */
 .top { display: flex; align-items: flex-end; justify-content: space-between; gap: 2ch; flex-wrap: wrap; }
-.logo { display: flex; gap: 1.1ch; margin: 0; height: 3.3rem; }
-.logo svg { height: 100%; width: auto; display: block; }
+.logo { margin: 0; flex: 0 1 30.4rem; min-width: 0; }
+.logo svg { width: 100%; height: auto; display: block; }
+.logo .band { transform: translateX(-14px); }
 .logo-text { font-size: 2.4rem; font-weight: 800; letter-spacing: .25ch; color: var(--ink); line-height: 1; }
 .tag { color: var(--dim); }
 h1 { font-size: 1.35rem; line-height: 1.3; font-weight: 700; color: var(--ink); margin: 2rem 0 .4rem; max-width: 34ch; text-wrap: balance; }
@@ -157,8 +162,7 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
 }
 .bar > div { width: min(100% - 4ch, 96ch); margin: 0 auto; display: flex; gap: 3ch; padding: .45rem 0; justify-content: space-between; }
 #said { font-weight: 700; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--said, #c86ee1); }
-#said::after { content: "▌"; color: var(--ink); opacity: 0; }
-#said[data-typing]::after { opacity: 1; }
+#said::after { content: "▌"; color: var(--ink); }
 .keys { color: var(--dim); white-space: nowrap; flex: none; }
 .keys a { margin-left: 2ch; }
 
@@ -169,11 +173,24 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
 @media (prefers-reduced-motion: no-preference) {
   .js details.slab { animation: arrive .3s cubic-bezier(.22, .9, .3, 1) backwards; animation-delay: calc(var(--i) * 35ms); }
   @keyframes arrive { from { transform: translateX(100%); } }
-  .logo svg { animation: shine 3.2s linear infinite; animation-delay: calc(var(--i) * 90ms); }
-  @keyframes shine { 0%, 9%, 100% { filter: none; } 4.5% { filter: brightness(1.9) saturate(.6); } }
+  /* A white band sweeps the logo every 3.2 s, taking 0.8 s, as in the game. */
+  .logo .band { animation: shine 3.2s linear infinite 1s; }
+  @keyframes shine { 0% { transform: translateX(-14px); } 25%, 100% { transform: translateX(56px); } }
+  /* The cursor blinks once typing stops. */
+  #said:not([data-typing])::after { animation: blink 1.06s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  /* Opening a slab: it flashes white, then its rows slide in one after another. */
+  .js details.slab.lit { animation: lit .22s ease-out; }
+  @keyframes lit { from { background-color: #ebebf5; } }
+  .js details.slab.lit > .body > * { animation: row .26s cubic-bezier(.22, .9, .3, 1) backwards; }
+  .js details.slab.lit > .body > :nth-child(2) { animation-delay: 40ms; }
+  .js details.slab.lit > .body > :nth-child(3) { animation-delay: 80ms; }
+  .js details.slab.lit > .body > :nth-child(n+4) { animation-delay: 120ms; }
+  @keyframes row { from { transform: translateX(-3ch); opacity: 0; } }
 }
 @media (prefers-reduced-motion: reduce) {
   details.slab { transition: none; }
+  #rain { display: none; }
 }
 
 @media (max-width: 860px) {
@@ -185,7 +202,7 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
   :root { --tuck: 2ch; }
   .group { grid-template-columns: 1fr; }
   .group > h2 { padding: 0 0 .3rem; }
-  .logo { height: 2.5rem; gap: .8ch; }
+  .logo { flex-basis: 23rem; }
   .val { display: none; }
   details.slab[open] .code svg { height: 2.2rem; }
   .cmd .how { display: none; }
@@ -193,6 +210,7 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
 </style>
 </head>
 <body>
+<canvas id="rain" aria-hidden="true"></canvas>
 <div class="page">
 
   <header class="top">
@@ -336,7 +354,7 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
             </div>
           </details>
           <details class="slab" name="menu" style="--c:#a0a0ac">
-            <summary data-say="install it and read the source"><span class="code" data-code="GET">GET</span><span class="name">INSTALL<small>one command, or build it yourself</small></span><span class="val">MIT</span></summary>
+            <summary data-say="install it and read the source"><span class="code" data-code="GET">GET</span><span class="name">INSTALL<small>one command, or build it yourself</small></span><span class="val">AGPL</span></summary>
             <div class="body">
               <div class="cmd"><span class="how">try</span><code>npx @bojackduy/tetris-io</code><button type="button" data-copy>copy</button></div>
               <div class="cmd"><span class="how">npm</span><code>npm install -g @bojackduy/tetris-io</code><button type="button" data-copy>copy</button></div>
@@ -344,7 +362,8 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
               <p>Binaries for macOS (Apple silicon and Intel), Linux (x64 and arm64) and Windows are on the
               <a href="https://github.com/bojackduy/tetris-io/releases/latest">releases page</a>.
               The game is written in Rust with <a href="https://ratatui.rs/">Ratatui</a>; the source is on
-              <a href="https://github.com/bojackduy/tetris-io">GitHub</a> under the MIT license.</p>
+              <a href="https://github.com/bojackduy/tetris-io">GitHub</a> under the
+              <a href="https://github.com/bojackduy/tetris-io/blob/main/LICENSE">GNU AGPL, version 3 or later</a>.</p>
             </div>
           </details>
         </div>
@@ -398,12 +417,25 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
   const svg = (inner, cols) =>
     `<svg viewBox="0 0 ${cols} 5" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true">${inner}</svg>`;
 
-  // Logo: one SVG per letter so each can shine in turn.
+  // Logo: coloured block letters, and a white band that sweeps across them,
+  // clipped to the letters' pixels.
   const LOGO = ["#d70f37", "#e35b02", "#e39f02", "#59b101", "#0f9bd7", "#af298a"];
   const logo = document.getElementById("logo");
-  logo.innerHTML = blocks("TETRIS", true).letters
-    .map(({ rects, n }) => `<span style="color:${LOGO[n]};--i:${n};display:contents">${svg(rects, 6).replace("<svg", `<svg style="--i:${n}"`)}</span>`)
-    .join("");
+  const letters = blocks("TETRIS", true).letters;
+  // A clip path takes shapes only, not groups, so its pixels carry their offsets.
+  const at = (n, rects) => `<g transform="translate(${n * 8})">${rects}</g>`;
+  logo.innerHTML = `<svg viewBox="0 0 46 5" shape-rendering="crispEdges" aria-hidden="true">
+    <defs>
+      <clipPath id="logo-px">${letters.map(({ rects, n }) => rects.replace(/x="(\d+)"/g, (_, x) => `x="${+x + n * 8}"`)).join("")}</clipPath>
+      <linearGradient id="logo-glint">
+        <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+        <stop offset=".5" stop-color="#fff" stop-opacity=".85"/>
+        <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    ${letters.map(({ rects, n }) => `<g fill="${LOGO[n]}">${at(n, rects)}</g>`).join("")}
+    <g clip-path="url(#logo-px)"><rect class="band" x="-5" y="0" width="10" height="5" fill="url(#logo-glint)"/></g>
+  </svg>`;
 
   // Slab codes.
   for (const el of document.querySelectorAll("[data-code]")) {
@@ -413,6 +445,8 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
     el.dataset.svg = svg(inner, letters.length * 4 - 1);
   }
   const slabs = [...document.querySelectorAll("details.slab")];
+  let started = false;
+  setTimeout(() => { started = true; }, 0);
   const paint = () => {
     for (const slab of slabs) {
       const code = slab.querySelector(".code");
@@ -422,7 +456,11 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
   };
   slabs.forEach((slab, i) => {
     slab.style.setProperty("--i", i);
-    slab.addEventListener("toggle", paint);
+    slab.addEventListener("toggle", () => {
+      paint();
+      slab.classList.remove("lit");
+      if (slab.open && started) { void slab.offsetWidth; slab.classList.add("lit"); }
+    });
   });
   paint();
 
@@ -463,6 +501,81 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
     next.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
   });
 
+  // Sparks thrown from a point, like the combo counter's: * then + then ·, falling.
+  const SPARK = ["#ffffff", "#ffd700", "#ff8c00", "#ff3c28"];
+  const burst = (x, y) => {
+    if (calm) return;
+    for (let i = 0; i < 12; i++) {
+      const el = document.createElement("span");
+      el.className = "spark";
+      el.textContent = "*";
+      el.style.color = SPARK[i % SPARK.length];
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
+      document.body.append(el);
+      const side = i % 2 ? 1 : -1, vx = side * (60 + Math.random() * 160), vy = -(80 + Math.random() * 140);
+      const life = 350 + Math.random() * 300, frames = [];
+      for (let k = 0; k <= 6; k++) {
+        const t = (k / 6) * (life / 1000);
+        frames.push({ transform: `translate(${vx * t}px, ${vy * t + 0.5 * 900 * t * t}px) scale(${1 - k / 9})`, opacity: 1 - k / 6 });
+      }
+      el.animate(frames, { duration: life, easing: "linear" }).onfinish = () => el.remove();
+    }
+  };
+
+  // Dim pieces falling through the margins beside the page, a cell at a time.
+  const rain = document.getElementById("rain");
+  if (!calm && rain.getContext) {
+    const ctx = rain.getContext("2d");
+    const CELL = 14, COUNT = 14;
+    const SHAPES = [
+      [[0,0],[1,0],[2,0],[3,0]], [[0,0],[1,0],[0,1],[1,1]], [[1,0],[0,1],[1,1],[2,1]],
+      [[1,0],[2,0],[0,1],[1,1]], [[0,0],[1,0],[1,1],[2,1]], [[0,0],[0,1],[1,1],[2,1]], [[2,0],[0,1],[1,1],[2,1]],
+    ];
+    const COLOURS = [[15,155,215],[227,159,2],[175,41,138],[89,177,1],[215,15,55],[33,65,198],[227,91,2]];
+    const pieces = Array.from({ length: COUNT }, (_, i) => ({
+      kind: i % 7, speed: 1.6 + Math.random() * 3.2, offset: Math.random(), side: i % 2, spot: Math.random(),
+      shade: 0.2 + Math.random() * 0.12,
+    }));
+    let w = 0, h = 0, lanes = null, last = "";
+    const size = () => {
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      w = innerWidth; h = innerHeight;
+      rain.width = w * dpr; rain.height = h * dpr;
+      rain.style.width = `${w}px`; rain.style.height = `${h}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const page = document.querySelector(".page").getBoundingClientRect();
+      // Whole cells of empty margin on each side, keeping two cells clear of the text.
+      const left = Math.floor(page.left / CELL) - 2, right = Math.floor((w - page.right) / CELL) - 2;
+      lanes = left >= 4 && right >= 4 ? [{ from: 0, cells: left }, { from: w - right * CELL, cells: right }] : null;
+      last = "";
+    };
+    const frame = (now) => {
+      requestAnimationFrame(frame);
+      if (!lanes) return;
+      // All pieces step together, 12 times a second at most.
+      const rows = Math.ceil(h / CELL) + 6, secs = Math.floor(now / 1000 * 12) / 12;
+      const spots = pieces.map((p) => {
+        const lane = lanes[p.side];
+        const col = Math.floor(p.spot * Math.max(lane.cells - 3, 1));
+        const row = Math.floor((secs * p.speed + p.offset * rows) % rows) - 4;
+        return [lane.from + col * CELL, row * CELL];
+      });
+      const key = spots.join();
+      if (key === last) return; // nothing moved a whole cell: keep the old picture
+      last = key;
+      ctx.clearRect(0, 0, w, h);
+      pieces.forEach((p, i) => {
+        const [x, y] = spots[i], [r, g, b] = COLOURS[p.kind];
+        ctx.fillStyle = `rgb(${r * p.shade | 0},${g * p.shade | 0},${b * p.shade | 0})`;
+        for (const [dx, dy] of SHAPES[p.kind]) ctx.fillRect(x + dx * CELL, y + dy * CELL, CELL - 1, CELL - 1);
+      });
+    };
+    size();
+    addEventListener("resize", size);
+    requestAnimationFrame(frame);
+  }
+
   // Copy buttons.
   for (const button of document.querySelectorAll("[data-copy]")) {
     button.addEventListener("click", async () => {
@@ -470,6 +583,8 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
       try {
         await navigator.clipboard.writeText(text);
         button.textContent = "copied";
+        const box = button.getBoundingClientRect();
+        burst(box.left + box.width / 2, box.top + box.height / 2);
       } catch {
         button.textContent = "select it";
       }

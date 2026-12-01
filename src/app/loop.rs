@@ -32,7 +32,7 @@ use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement,
 };
 use ratatui::Terminal;
-use ratatui::backend::CrosstermBackend;
+use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
@@ -214,7 +214,9 @@ pub fn run() -> io::Result<()> {
 
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
-    terminal.clear()?;
+    // Not `terminal.clear()`: that first asks the terminal where the cursor is and
+    // gives up after two seconds, and the answer is not needed on a blank screen.
+    terminal.backend_mut().clear()?;
 
     let storage = Storage::open_default()?;
     let mut app = App::new(storage)?;

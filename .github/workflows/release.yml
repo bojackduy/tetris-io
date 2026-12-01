@@ -86,10 +86,11 @@ jobs:
         shell: bash
         run: |
           cd target/${{ matrix.target }}/release
+          cp "${GITHUB_WORKSPACE}/LICENSE" .
           if [[ "${{ runner.os }}" == "Windows" ]]; then
-            7z a -tzip "${GITHUB_WORKSPACE}/tetris-io-${{ matrix.platform }}.zip" tetris-io.exe
+            7z a -tzip "${GITHUB_WORKSPACE}/tetris-io-${{ matrix.platform }}.zip" tetris-io.exe LICENSE
           else
-            tar -czf "${GITHUB_WORKSPACE}/tetris-io-${{ matrix.platform }}.tar.gz" tetris-io
+            tar -czf "${GITHUB_WORKSPACE}/tetris-io-${{ matrix.platform }}.tar.gz" tetris-io LICENSE
           fi
 
       - uses: actions/upload-artifact@v4
