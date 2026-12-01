@@ -77,6 +77,11 @@ game ships no third-party music.
 
 Keys can be rebound in Settings.
 
+If holding a direction feels different from Jstris (auto-repeat starts late, or the piece
+slides on after you let go), run `python3 scripts/keytest.py` in the terminal you play in.
+It compares how long your taps look in the terminal and in your browser, which shows
+whether the terminal delivers key presses or releases late, and by how many milliseconds.
+
 ## Architecture
 
 ```
