@@ -83,6 +83,17 @@ Rust 2024 edition, [Ratatui](https://ratatui.rs/) and crossterm for the terminal
 rodio for sound, rusqlite for settings and scores, tungstenite and rustls for
 multiplayer. Exact versions are in `Cargo.toml`.
 
+## Releasing
+
+```bash
+scripts/release.sh 0.3.2
+```
+
+That sets the version in `Cargo.toml`, commits, tags `v0.3.2` and pushes. The Release
+workflow then builds the binaries for five platforms, creates the GitHub release, and
+publishes to crates.io and npm. To rehearse without publishing, run the Release
+workflow by hand on a branch.
+
 ## Design Philosophy
 
 - **Core-first**: The game engine is pure and deterministic, making it easy to test and extend
