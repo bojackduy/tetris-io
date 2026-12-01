@@ -412,7 +412,7 @@ pub fn run() -> io::Result<()> {
                         }
                         let intent = reduce_menu_input(
                             selected,
-                            to_ui_key(key.code),
+                            to_nav_key(key.code),
                             blitz_duration_secs,
                             forty_lines_target,
                             cheese_target,
@@ -460,7 +460,12 @@ pub fn run() -> io::Result<()> {
                         if capture.is_none() && !is_press_or_repeat(key.kind) {
                             continue;
                         }
-                        match reduce_settings_input(selected, capture, to_ui_key(key.code)) {
+                        let ui_key = if capture.is_some() {
+                            to_ui_key(key.code)
+                        } else {
+                            to_nav_key(key.code)
+                        };
+                        match reduce_settings_input(selected, capture, ui_key) {
                             SettingsIntent::None => {}
                             SettingsIntent::AdjustTiming { item, direction } => {
                                 adjust_setting(config, item, direction);
@@ -483,7 +488,7 @@ pub fn run() -> io::Result<()> {
                         }
                         match reduce_game_over_input(
                             selected,
-                            to_ui_key(key.code),
+                            to_nav_key(key.code),
                             GAME_OVER_ITEMS.len(),
                         ) {
                             GameOverIntent::None => {}
@@ -683,7 +688,7 @@ pub fn run() -> io::Result<()> {
                         }
                         match reduce_net_over_input(
                             selected,
-                            to_ui_key(key.code),
+                            to_nav_key(key.code),
                             NET_OVER_ITEMS.len(),
                         ) {
                             NetOverIntent::None => {}
@@ -709,7 +714,7 @@ pub fn run() -> io::Result<()> {
                             ) {
                             UiKey::Other
                         } else {
-                            to_ui_key(key.code)
+                            to_nav_key(key.code)
                         };
                         match reduce_paused_input(selected, ui_key, PAUSE_ITEMS.len()) {
                             PauseIntent::None => {}
@@ -923,6 +928,10 @@ pub fn run() -> io::Result<()> {
         let level = FxLevel::from_setting(app.config.effects);
         let secs = |since: Instant| now.duration_since(since).as_secs_f64();
         if std::mem::discriminant(&app.screen) != std::mem::discriminant(&last_screen) {
+            // Opening or leaving a page chimes; starting a game has its own sound.
+            if is_page(last_screen) && is_page(app.screen) {
+                audio.play(SoundCue::Hold, app.config.sound_volume);
+            }
             screen_opened = now;
             sel_moved = now;
             sel_now = selection_of(app.screen);
@@ -955,6 +964,8 @@ pub fn run() -> io::Result<()> {
             sel_previous = sel_now;
             sel_now = selection_of(app.screen);
             sel_moved = now;
+            // The highlight moved: a soft tick.
+            audio.play(SoundCue::Move, app.config.sound_volume);
         }
         let anim = ScreenAnim {
             level,
@@ -1247,6 +1258,19 @@ fn opponent_slots<'a>(room: &'a NetRoom, game: &NetGame, now: Instant) -> Vec<Op
         .collect()
 }
 
+/// Menu pages, as opposed to a game or an overlay on one.
+fn is_page(screen: Screen) -> bool {
+    matches!(
+        screen,
+        Screen::Menu { .. }
+            | Screen::Settings { .. }
+            | Screen::HighScores
+            | Screen::NetName { .. }
+            | Screen::NetJoinInput
+            | Screen::NetLobby { .. }
+    )
+}
+
 /// The highlighted entry of screens that have one.
 fn selection_of(screen: Screen) -> usize {
     match screen {
@@ -1457,6 +1481,18 @@ fn to_ui_key(code: KeyCode) -> UiKey {
         KeyCode::Backspace => UiKey::Backspace,
         KeyCode::Char(c) => UiKey::Char(c),
         _ => UiKey::Other,
+    }
+}
+
+/// Like [`to_ui_key`], with vim's `h` `j` `k` `l` as the arrow keys. Only for
+/// screens that are a list of choices: not where text is typed.
+fn to_nav_key(code: KeyCode) -> UiKey {
+    match code {
+        KeyCode::Char('h' | 'H') => UiKey::Left,
+        KeyCode::Char('j' | 'J') => UiKey::Down,
+        KeyCode::Char('k' | 'K') => UiKey::Up,
+        KeyCode::Char('l' | 'L') => UiKey::Right,
+        other => to_ui_key(other),
     }
 }
 

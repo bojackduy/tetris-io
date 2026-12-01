@@ -59,6 +59,9 @@ A modern Tetris implementation with Jstris-style handling and rules: a determini
 | F4 | Restart |
 | Q | Quit to menu |
 
+In menus the arrow keys move and adjust, and so do vim's `h` `j` `k` `l`. Moving the
+highlight ticks and opening a page chimes, at the Sound volume from Settings.
+
 Keys can be rebound in Settings.
 
 ## Architecture
