@@ -149,6 +149,7 @@ fn main() -> io::Result<()> {
                 mode_label: "ENDLESS",
                 lines_target: None,
                 hide_active: state.game_over,
+                restart_key: crossterm::event::KeyCode::Char('r'),
             };
             let rects = render_game(f, &state, ctx);
             fx.draw(f.buffer_mut(), &rects, &state, now);

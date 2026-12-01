@@ -9,6 +9,7 @@ use ratatui::{
 use crate::adapters::fx::{
     ACCENT_BLITZ, ACCENT_CHEESE, ACCENT_ENDLESS, ACCENT_HOST, ACCENT_SPRINT, GameRects, dim, rgb,
 };
+use crate::adapters::input::keycode_label;
 use crate::adapters::net::{Matrix, ResultRow};
 use crate::adapters::screens::{overlay_options, overlay_panel};
 use crate::domain::{
@@ -38,6 +39,8 @@ pub struct RenderContext {
     pub lines_target: Option<u32>,
     /// READY / GO is showing: the piece and its ghost stay hidden.
     pub hide_active: bool,
+    /// Shown in the hints; rebindable in Settings.
+    pub restart_key: crossterm::event::KeyCode,
 }
 
 fn format_time_jstris(time_ms: u64) -> String {
@@ -222,9 +225,12 @@ fn render_status_bar(frame: &mut Frame, area: Rect, ctx: RenderContext) {
         Span::styled(
             // A live round cannot be paused or restarted.
             if ctx.mode_label == "VERSUS" {
-                "Esc: Leave room   "
+                "Esc: Leave room   ".to_string()
             } else {
-                "F4: Restart  P/Esc: Pause   "
+                format!(
+                    "{}: Restart  P/Esc: Pause   ",
+                    keycode_label(ctx.restart_key)
+                )
             },
             Style::default().fg(Color::DarkGray),
         ),
@@ -286,7 +292,8 @@ pub fn render_game_over_custom(
         height: inner.height.saturating_sub(2),
     };
     overlay_options(frame, actions, items, selected, color);
-    hint_line(frame, inner, "↵ select   F4 restart");
+    let hint = format!("↵ select   {} restart", keycode_label(ctx.restart_key));
+    hint_line(frame, inner, &hint);
 }
 
 /// The run's stats as `label value` lines for an overlay.
@@ -321,7 +328,7 @@ fn stat_rows(state: &GameState, ctx: RenderContext, with_pieces: bool) -> Vec<Li
 }
 
 /// Key hints on the last row of an overlay.
-fn hint_line(frame: &mut Frame, inner: Rect, hint: &'static str) {
+fn hint_line(frame: &mut Frame, inner: Rect, hint: &str) {
     if inner.height == 0 {
         return;
     }
@@ -365,7 +372,8 @@ pub fn render_pause(frame: &mut Frame, state: &GameState, ctx: RenderContext, se
         ..inner
     };
     overlay_options(frame, actions, &["Resume", "Menu", "Quit"], selected, color);
-    hint_line(frame, inner, "P/Esc resume   F4 restart");
+    let hint = format!("P/Esc resume   {} restart", keycode_label(ctx.restart_key));
+    hint_line(frame, inner, &hint);
 }
 
 fn render_left(frame: &mut Frame, area: Rect, state: &GameState, ctx: RenderContext) {

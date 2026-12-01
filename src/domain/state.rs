@@ -217,6 +217,19 @@ impl GameState {
         cleared_garbage
     }
 
+    /// How much pressure the player is under, 0 to 1: how far the stack is past
+    /// 8 rows (18 rows is full pressure), plus an eighth per waiting garbage line.
+    pub fn pressure(&self) -> f32 {
+        let cells = self.board.cells();
+        let top = (0..BOARD_HEIGHT)
+            .find(|y| cells[*y].iter().any(Option::is_some))
+            .unwrap_or(BOARD_HEIGHT);
+        let height = (BOARD_HEIGHT - top) as f32;
+        let stack = ((height - 8.0) / 10.0).clamp(0.0, 1.0);
+        let garbage = self.pending_garbage() as f32 / 8.0;
+        (stack + garbage).min(1.0)
+    }
+
     pub fn pending_garbage(&self) -> u32 {
         self.garbage_queue.total_lines()
     }
@@ -278,6 +291,33 @@ impl GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressure_rises_with_the_stack_and_with_waiting_garbage() {
+        let mut state = GameState::new(1);
+        assert_eq!(state.pressure(), 0.0, "empty field");
+        let fill = |state: &mut GameState, rows: usize| {
+            for y in BOARD_HEIGHT - rows..BOARD_HEIGHT {
+                state.board.set(0, y as i32, Some(PieceType::O));
+            }
+        };
+        fill(&mut state, 8);
+        assert_eq!(state.pressure(), 0.0, "8 rows is still calm");
+        fill(&mut state, 13);
+        assert!(
+            (state.pressure() - 0.5).abs() < 1e-6,
+            "{}",
+            state.pressure()
+        );
+        fill(&mut state, 18);
+        assert_eq!(state.pressure(), 1.0);
+
+        let mut state = GameState::new(1);
+        state.receive_garbage(4);
+        assert!((state.pressure() - 0.5).abs() < 1e-6, "4 lines waiting");
+        state.receive_garbage(20);
+        assert_eq!(state.pressure(), 1.0, "never above 1");
+    }
 
     #[test]
     fn new_game_spawns_at_top_of_visible_field() {

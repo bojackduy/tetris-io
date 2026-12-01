@@ -1,18 +1,17 @@
 //! Brief, quiet output-device smoke check. No terminal UI or persistent state.
-
-#[allow(dead_code)]
-#[path = "../src/adapters/audio.rs"]
-mod audio;
+//! Add `music` to also hear six seconds of the menu music and of the game
+//! music, calm and then under full pressure:
+//! `cargo run --release --example audio_check -- music`
 
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use audio::{Audio, SoundCue};
 use rodio::DeviceTrait;
 use rodio::cpal::traits::HostTrait;
+use tetris_io::adapters::audio::{Audio, MusicScene, SoundCue};
 
 fn main() {
-    let audio = Audio::new();
+    let mut audio = Audio::new();
     if !audio.available() {
         println!("Audio unavailable; gameplay will remain silent.");
         return;
@@ -30,6 +29,25 @@ fn main() {
     ] {
         audio.play(cue, 30);
         thread::sleep(Duration::from_millis(wait_ms));
+    }
+    if std::env::args().any(|arg| arg == "music") {
+        for (label, scene) in [
+            ("menu music", MusicScene::Menu),
+            ("game music, calm", MusicScene::Game { tension: 0.0 }),
+            (
+                "game music, full pressure (15% faster)",
+                MusicScene::Game { tension: 1.0 },
+            ),
+        ] {
+            println!("{label} ...");
+            let until = Instant::now() + Duration::from_secs(6);
+            while Instant::now() < until {
+                // Called every frame, as the game does.
+                audio.music(scene, 40, 40);
+                thread::sleep(Duration::from_millis(16));
+            }
+        }
+        audio.music(MusicScene::Silent, 40, 40);
     }
     println!(
         "Audio check finished. Output stream healthy: {}.",

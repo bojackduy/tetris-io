@@ -66,6 +66,8 @@ impl Storage {
             hard_drop: keycode_from_storage(&stored.key_hard_drop)
                 .unwrap_or(defaults.key_bindings.hard_drop),
             quit: keycode_from_storage(&stored.key_quit).unwrap_or(defaults.key_bindings.quit),
+            restart: keycode_from_storage(&stored.key_restart)
+                .unwrap_or(defaults.key_bindings.restart),
         };
 
         let config = AppConfig {
@@ -85,6 +87,7 @@ impl Storage {
             effects: stored.effects.min(2),
             shake_pct: stored.shake_pct.min(200),
             music_volume: stored.music_volume.min(100),
+            game_music_volume: stored.game_music_volume.min(100),
             countdown: stored.countdown,
             key_bindings,
         };
@@ -103,6 +106,7 @@ impl Storage {
             hold,
             hard_drop,
             quit,
+            restart,
         } = config.key_bindings;
 
         let stored = StoredConfig {
@@ -122,6 +126,7 @@ impl Storage {
             effects: config.effects,
             shake_pct: config.shake_pct,
             music_volume: config.music_volume,
+            game_music_volume: config.game_music_volume,
             countdown: config.countdown,
             key_move_left: keycode_to_storage(move_left),
             key_move_right: keycode_to_storage(move_right),
@@ -132,6 +137,7 @@ impl Storage {
             key_hold: keycode_to_storage(hold),
             key_hard_drop: keycode_to_storage(hard_drop),
             key_quit: keycode_to_storage(quit),
+            key_restart: keycode_to_storage(restart),
         };
 
         self.inner.save_config(&stored)

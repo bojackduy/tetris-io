@@ -57,18 +57,23 @@ A modern Tetris implementation with Jstris-style handling and rules: a determini
 | A | Rotate 180 |
 | C | Hold |
 | P / Escape | Pause |
-| F4 | Restart |
+| R (or F4) | Restart |
 | Q | Quit to menu |
 
 In menus the arrow keys move and adjust, and so do vim's `h` `j` `k` `l`. Moving the
 highlight ticks and opening a page chimes, at the Sound volume from Settings.
 
-## Menu music
+## Music
 
-The menus play an original built-in loop; it stops when a game starts. Settings → Menu
-music sets its volume (0 turns it off). To hear your own music instead, put `.mp3`, `.ogg`
-or `.wav` files in `~/.config/tetris-io/music/` (`%APPDATA%\tetris-io\music\` on
-Windows); they play in name order, then repeat. The game ships no third-party music.
+Two original built-in loops: a calm one on the menus and a fast one (152 bpm) during a
+game, solo or multiplayer. The game music speeds up by as much as 15% as your stack climbs
+past 8 rows or garbage is waiting, and starts over with each game. Settings → Menu music
+and Game music set the volumes (0 turns one off).
+
+To hear your own music instead, put `.mp3`, `.ogg` or `.wav` files in
+`~/.config/tetris-io/music/` for the menus and `~/.config/tetris-io/music/game/` for games
+(`%APPDATA%\tetris-io\music\` on Windows). They play in name order, then repeat. The
+game ships no third-party music.
 
 Keys can be rebound in Settings.
 
@@ -94,6 +99,17 @@ src/
 ├── lib.rs
 └── main.rs
 ```
+
+### Guard rails
+
+- `tests/architecture.rs` fails when `domain` or `application` reaches outwards (terminal,
+  sound, files, threads, network) or an adapter reaches into `app`.
+- `clippy.toml` bans the rodio calls that wait for the audio thread; one of them froze a
+  test for 20 minutes and would have frozen the game at the start of a round.
+- `tests/terminal_gone.rs` starts the real game in a pseudo-terminal, makes the terminal
+  vanish, and requires the game to exit. Before `adapters/terminal_watch.rs` it stayed
+  alive at 100% of a core.
+- Every CI job has a time limit, so a hang fails in minutes.
 
 ## Building
 

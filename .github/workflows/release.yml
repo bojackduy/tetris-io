@@ -24,6 +24,7 @@ jobs:
   # Stops a mistagged release before anything is built.
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       version: ${{ steps.read.outputs.version }}
       publish: ${{ steps.read.outputs.publish }}
@@ -48,6 +49,7 @@ jobs:
   build:
     needs: version
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -103,6 +105,7 @@ jobs:
     needs: [version, build]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     env:
@@ -137,6 +140,7 @@ jobs:
   publish-crate:
     needs: [version, github-release]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # crates.io trusted publishing: bojackduy/tetris-io, release.yml and this
     # environment are registered on the crate, so no token secret is needed.
     environment: crates-io
@@ -178,6 +182,7 @@ jobs:
     # Also runs in a rehearsal, where there is no GitHub release to wait for.
     if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.github-release.result) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # npm trusted publishing (OIDC): no token secret. Each package has this
     # repository and `release.yml` registered as a trusted publisher on npmjs.com.
     permissions:

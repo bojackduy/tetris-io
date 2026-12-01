@@ -351,6 +351,7 @@ fn versus_screen_draws_opponent_boards_names_target_and_places() {
         mode_label: "VERSUS",
         lines_target: None,
         hide_active: false,
+        restart_key: crossterm::event::KeyCode::Char('r'),
     };
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).expect("terminal");
     terminal
@@ -432,6 +433,7 @@ fn one_opponent_is_drawn_full_size_on_a_standard_80x24_terminal() {
         mode_label: "VERSUS",
         lines_target: None,
         hide_active: false,
+        restart_key: crossterm::event::KeyCode::Char('r'),
     };
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
     terminal

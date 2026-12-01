@@ -17,6 +17,20 @@ pub enum UiKey {
     Other,
 }
 
+impl UiKey {
+    /// Vim's `h` `j` `k` `l` as the arrow keys. For screens that are a list of
+    /// choices only: where text is typed, the letters must stay letters.
+    pub fn vim_nav(self) -> Self {
+        match self {
+            UiKey::Char('h' | 'H') => UiKey::Left,
+            UiKey::Char('j' | 'J') => UiKey::Down,
+            UiKey::Char('k' | 'K') => UiKey::Up,
+            UiKey::Char('l' | 'L') => UiKey::Right,
+            other => other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuIntent {
     None,
@@ -311,6 +325,27 @@ mod tests {
         BLITZ_DEFAULT_SECS, CHEESE_DEFAULT_TARGET, FORTY_LINES_DEFAULT_TARGET, SettingItem,
     };
     use super::*;
+
+    #[test]
+    fn vim_nav_maps_hjkl_to_arrows_and_leaves_everything_else() {
+        for (key, want) in [
+            ('h', UiKey::Left),
+            ('J', UiKey::Down),
+            ('k', UiKey::Up),
+            ('L', UiKey::Right),
+        ] {
+            assert_eq!(UiKey::Char(key).vim_nav(), want);
+        }
+        for key in [
+            UiKey::Char('q'),
+            UiKey::Char('x'),
+            UiKey::Enter,
+            UiKey::Up,
+            UiKey::Other,
+        ] {
+            assert_eq!(key.vim_nav(), key);
+        }
+    }
 
     #[test]
     fn menu_enter_new_game_starts_endless() {

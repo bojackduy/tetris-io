@@ -261,6 +261,7 @@ fn ratatui_renderer_displays_jstris_hud_and_input_capability_on_standard_80x24()
         mode_label: "40 LINES",
         lines_target: Some(40),
         hide_active: false,
+        restart_key: crossterm::event::KeyCode::Char('r'),
     };
     terminal
         .draw(|f| {

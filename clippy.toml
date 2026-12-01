@@ -1,0 +1,7 @@
+# Calls that wait for the audio thread. On the thread that reads the keys they
+# freeze the game, and in a test with no audio device they never return.
+disallowed-methods = [
+    { path = "rodio::Player::clear", reason = "waits for the audio thread; replace the Player instead (see Music::restart)" },
+    { path = "rodio::Player::sleep_until_end", reason = "blocks until the sound ends" },
+    { path = "rodio::Player::stop", reason = "makes the next append() wait for the audio thread; drop the Player instead" },
+]

@@ -39,3 +39,7 @@ rustls = { version = "0.23", default-features = false, features = [
   "std",
   "tls12",
 ] }
+
+[target.'cfg(unix)'.dependencies]
+# poll(2), to notice a terminal that vanished (src/adapters/terminal_watch.rs).
+libc = "0.2"

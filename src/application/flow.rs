@@ -75,6 +75,21 @@ pub enum Screen {
     },
 }
 
+impl Screen {
+    /// Menu pages, as opposed to a game or an overlay on one.
+    pub fn is_page(self) -> bool {
+        matches!(
+            self,
+            Screen::Menu { .. }
+                | Screen::Settings { .. }
+                | Screen::HighScores
+                | Screen::NetName { .. }
+                | Screen::NetJoinInput
+                | Screen::NetLobby { .. }
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GameMode {
     Endless,
@@ -103,6 +118,7 @@ pub enum SettingItem {
     SoftDropSpeed,
     SoundVolume,
     MusicVolume,
+    GameMusicVolume,
     RotationSound,
     Ghost,
     Grid,
@@ -118,6 +134,7 @@ pub enum SettingItem {
     Rotate180,
     Hold,
     HardDrop,
+    Restart,
     Back,
 }
 
@@ -131,6 +148,7 @@ impl SettingItem {
             SettingItem::SoftDropSpeed => "Soft-drop speed",
             SettingItem::SoundVolume => "Sound volume (%)",
             SettingItem::MusicVolume => "Menu music (%)",
+            SettingItem::GameMusicVolume => "Game music (%)",
             SettingItem::RotationSound => "Rotation sound",
             SettingItem::Ghost => "Ghost piece",
             SettingItem::Grid => "Grid",
@@ -146,6 +164,7 @@ impl SettingItem {
             SettingItem::Rotate180 => "Rotate 180",
             SettingItem::Hold => "Hold",
             SettingItem::HardDrop => "Hard Drop",
+            SettingItem::Restart => "Restart",
             SettingItem::Back => "Back",
         }
     }
@@ -159,9 +178,10 @@ impl SettingItem {
             | SettingItem::Dcd
             | SettingItem::SoftDropSpeed
             | SettingItem::JstrisProfile => "HANDLING",
-            SettingItem::SoundVolume | SettingItem::MusicVolume | SettingItem::RotationSound => {
-                "SOUND"
-            }
+            SettingItem::SoundVolume
+            | SettingItem::MusicVolume
+            | SettingItem::GameMusicVolume
+            | SettingItem::RotationSound => "SOUND",
             SettingItem::Ghost
             | SettingItem::Grid
             | SettingItem::Effects
@@ -183,11 +203,12 @@ impl SettingItem {
                 | SettingItem::Rotate180
                 | SettingItem::Hold
                 | SettingItem::HardDrop
+                | SettingItem::Restart
         )
     }
 }
 
-pub const SETTINGS_ITEMS: [SettingItem; 23] = [
+pub const SETTINGS_ITEMS: [SettingItem; 25] = [
     SettingItem::Das,
     SettingItem::Arr,
     SettingItem::RefHz,
@@ -196,6 +217,7 @@ pub const SETTINGS_ITEMS: [SettingItem; 23] = [
     SettingItem::JstrisProfile,
     SettingItem::SoundVolume,
     SettingItem::MusicVolume,
+    SettingItem::GameMusicVolume,
     SettingItem::RotationSound,
     SettingItem::Ghost,
     SettingItem::Grid,
@@ -210,6 +232,7 @@ pub const SETTINGS_ITEMS: [SettingItem; 23] = [
     SettingItem::Rotate180,
     SettingItem::Hold,
     SettingItem::HardDrop,
+    SettingItem::Restart,
     SettingItem::Back,
 ];
 
@@ -319,4 +342,39 @@ pub fn move_selection(selected: &mut usize, len: usize, direction: i32) {
         idx = 0;
     }
     *selected = idx as usize;
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+
+    #[test]
+    fn pages_are_the_menu_screens_not_games_or_their_overlays() {
+        for page in [
+            Screen::Menu { selected: 0 },
+            Screen::Settings {
+                selected: 0,
+                capture: None,
+            },
+            Screen::HighScores,
+            Screen::NetName {
+                host: true,
+                refused: false,
+            },
+            Screen::NetJoinInput,
+            Screen::NetLobby { renaming: false },
+        ] {
+            assert!(page.is_page(), "{page:?}");
+        }
+        for other in [
+            Screen::Playing,
+            Screen::Paused { selected: 0 },
+            Screen::GameOver { selected: 0 },
+            Screen::NameEntry,
+            Screen::NetPlaying,
+            Screen::NetOver { selected: 0 },
+        ] {
+            assert!(!other.is_page(), "{other:?}");
+        }
+    }
 }

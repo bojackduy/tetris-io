@@ -6,3 +6,5 @@ pub mod net;
 pub mod render;
 pub mod screens;
 pub mod storage;
+pub mod terminal_watch;
+pub mod tunes;

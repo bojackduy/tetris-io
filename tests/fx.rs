@@ -48,6 +48,7 @@ fn ctx() -> RenderContext {
         mode_label: "ENDLESS",
         lines_target: None,
         hide_active: false,
+        restart_key: crossterm::event::KeyCode::Char('r'),
     }
 }
 

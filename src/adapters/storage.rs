@@ -31,6 +31,7 @@ pub struct StoredConfig {
     pub effects: u8,
     pub shake_pct: u8,
     pub music_volume: u8,
+    pub game_music_volume: u8,
     pub countdown: bool,
     pub key_move_left: String,
     pub key_move_right: String,
@@ -41,6 +42,7 @@ pub struct StoredConfig {
     pub key_hold: String,
     pub key_hard_drop: String,
     pub key_quit: String,
+    pub key_restart: String,
 }
 
 pub struct SqliteStorage {
@@ -69,7 +71,8 @@ impl SqliteStorage {
                         key_move_left, key_move_right, key_soft_drop, key_rotate_left,
                         key_rotate_right, key_rotate_180, key_hold, key_hard_drop, key_quit,
                         sound_volume, rotation_sound, ghost, grid_style, ref_hz,
-                        effects, shake, countdown, music_volume
+                        effects, shake, countdown, music_volume, key_restart,
+                        game_music_volume
                  FROM config WHERE id = 1",
             )
             .map_err(to_io_err)?;
@@ -102,6 +105,8 @@ impl SqliteStorage {
                 shake_pct: row.get(23)?,
                 countdown: row.get(24)?,
                 music_volume: row.get(25)?,
+                key_restart: row.get(26)?,
+                game_music_volume: row.get(27)?,
             })
         })
         .optional()
@@ -117,10 +122,11 @@ impl SqliteStorage {
                     key_move_left, key_move_right, key_soft_drop, key_rotate_left,
                     key_rotate_right, key_rotate_180, key_hold, key_hard_drop, key_quit,
                     sound_volume, rotation_sound, ghost, grid_style, ref_hz,
-                    effects, shake, countdown, music_volume, profile_version
+                    effects, shake, countdown, music_volume, key_restart, game_music_volume,
+                    profile_version
                 ) VALUES (
                     1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-                    ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, 2
+                    ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, 2
                 )
                 ON CONFLICT(id) DO UPDATE SET
                     gravity_ms = excluded.gravity_ms,
@@ -149,6 +155,8 @@ impl SqliteStorage {
                     shake = excluded.shake,
                     countdown = excluded.countdown,
                     music_volume = excluded.music_volume,
+                    key_restart = excluded.key_restart,
+                    game_music_volume = excluded.game_music_volume,
                     profile_version = excluded.profile_version",
                 params![
                     config.gravity_ms,
@@ -177,6 +185,8 @@ impl SqliteStorage {
                     config.shake_pct,
                     config.countdown,
                     config.music_volume,
+                    config.key_restart,
+                    config.game_music_volume,
                 ],
             )
             .map_err(to_io_err)?;
@@ -293,6 +303,8 @@ impl SqliteStorage {
                     shake INTEGER NOT NULL DEFAULT 100,
                     countdown INTEGER NOT NULL DEFAULT 1,
                     music_volume INTEGER NOT NULL DEFAULT 40,
+                    key_restart TEXT NOT NULL DEFAULT 'Char:r',
+                    game_music_volume INTEGER NOT NULL DEFAULT 40,
                     profile_version INTEGER NOT NULL DEFAULT 2
                 );
                 CREATE TABLE IF NOT EXISTS high_scores (
@@ -325,6 +337,8 @@ impl SqliteStorage {
             ("shake", "INTEGER NOT NULL DEFAULT 100"),
             ("countdown", "INTEGER NOT NULL DEFAULT 1"),
             ("music_volume", "INTEGER NOT NULL DEFAULT 40"),
+            ("key_restart", "TEXT NOT NULL DEFAULT 'Char:r'"),
+            ("game_music_volume", "INTEGER NOT NULL DEFAULT 40"),
             ("profile_version", "INTEGER NOT NULL DEFAULT 1"),
         ] {
             if !columns.iter().any(|column| column == name) {

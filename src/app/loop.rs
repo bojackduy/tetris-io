@@ -3,7 +3,7 @@ use std::io::{self, BufWriter, Write};
 use std::ops::{Deref, DerefMut};
 use std::time::{Duration, Instant};
 
-use crate::adapters::audio::{Audio, SoundCue};
+use crate::adapters::audio::{Audio, MusicScene, SoundCue};
 use crate::adapters::fx::{DISSOLVE_SECS, FxLevel, GameFx, dissolve, draw_ready_go};
 use crate::adapters::input::{InputConfig, InputState, keycode_label};
 use crate::adapters::menu::{MenuAnim, flash_slab, render_menu};
@@ -18,6 +18,7 @@ use crate::adapters::screens::{
     render_join, render_lobby, render_name_popup, render_save_score, render_settings,
     render_version_gap,
 };
+use crate::adapters::terminal_watch;
 use crate::domain::command::Command;
 use crate::domain::events::Event as GameEvent;
 use crate::domain::rng::random_seed;
@@ -200,6 +201,7 @@ pub fn run() -> io::Result<()> {
     let mut stdout = io::stdout();
     enable_raw_mode()?;
     let _cleanup = CleanupGuard;
+    terminal_watch::exit_when_the_terminal_goes_away();
     stdout.execute(EnterAlternateScreen)?;
     let kitty_supported = supports_keyboard_enhancement().unwrap_or(false);
     if kitty_supported {
@@ -313,9 +315,14 @@ pub fn run() -> io::Result<()> {
                 app.exit = true;
                 break;
             }
+            // Restart: the bound key (R by default), or F4 as in Jstris. While a
+            // name is typed, letters are letters, so only F4 restarts there.
             if let CrosstermEvent::Key(key) = ev
                 && key.kind == KeyEventKind::Press
-                && key.code == KeyCode::F(4)
+                && (key.code == KeyCode::F(4)
+                    || (normalize_keycode(key.code)
+                        == normalize_keycode(app.config.key_bindings.restart)
+                        && !matches!(app.screen, Screen::NameEntry)))
                 && matches!(
                     app.screen,
                     Screen::Playing
@@ -412,7 +419,7 @@ pub fn run() -> io::Result<()> {
                         }
                         let intent = reduce_menu_input(
                             selected,
-                            to_nav_key(key.code),
+                            to_ui_key(key.code).vim_nav(),
                             blitz_duration_secs,
                             forty_lines_target,
                             cheese_target,
@@ -463,7 +470,7 @@ pub fn run() -> io::Result<()> {
                         let ui_key = if capture.is_some() {
                             to_ui_key(key.code)
                         } else {
-                            to_nav_key(key.code)
+                            to_ui_key(key.code).vim_nav()
                         };
                         match reduce_settings_input(selected, capture, ui_key) {
                             SettingsIntent::None => {}
@@ -488,7 +495,7 @@ pub fn run() -> io::Result<()> {
                         }
                         match reduce_game_over_input(
                             selected,
-                            to_nav_key(key.code),
+                            to_ui_key(key.code).vim_nav(),
                             GAME_OVER_ITEMS.len(),
                         ) {
                             GameOverIntent::None => {}
@@ -709,7 +716,7 @@ pub fn run() -> io::Result<()> {
                         }
                         match reduce_net_over_input(
                             selected,
-                            to_nav_key(key.code),
+                            to_ui_key(key.code).vim_nav(),
                             NET_OVER_ITEMS.len(),
                         ) {
                             NetOverIntent::None => {}
@@ -735,7 +742,7 @@ pub fn run() -> io::Result<()> {
                             ) {
                             UiKey::Other
                         } else {
-                            to_nav_key(key.code)
+                            to_ui_key(key.code).vim_nav()
                         };
                         match reduce_paused_input(selected, ui_key, PAUSE_ITEMS.len()) {
                             PauseIntent::None => {}
@@ -940,20 +947,37 @@ pub fn run() -> io::Result<()> {
             }
         }
 
-        // Music plays on the menu pages and stops for a game.
-        audio.music(is_page(app.screen), app.config.music_volume);
-
         // Render immediately on any input or piece movement (matches Jstris's
         // synchronous redraw on move); throttle only idle clock ticks to frame_ms.
         if !dirty && now.duration_since(last_render) < Duration::from_millis(app.config.frame_ms) {
             continue;
         }
         last_render = now;
+
+        // Menu music on the pages, game music while playing, quiet on overlays.
+        // Once per drawn frame is plenty; the loop itself turns a thousand times a second.
+        let scene = match app.screen {
+            Screen::Playing => MusicScene::Game {
+                tension: app.session.state.pressure(),
+            },
+            Screen::NetPlaying => MusicScene::Game {
+                tension: app
+                    .net
+                    .as_ref()
+                    .and_then(|room| room.game.as_ref())
+                    .filter(|game| !game.finished())
+                    .map_or(0.0, |game| game.session.state.pressure()),
+            },
+            screen if screen.is_page() => MusicScene::Menu,
+            _ => MusicScene::Silent,
+        };
+        audio.music(scene, app.config.music_volume, app.config.game_music_volume);
+
         let level = FxLevel::from_setting(app.config.effects);
         let secs = |since: Instant| now.duration_since(since).as_secs_f64();
         if std::mem::discriminant(&app.screen) != std::mem::discriminant(&last_screen) {
             // Opening or leaving a page chimes; starting a game has its own sound.
-            if is_page(last_screen) && is_page(app.screen) {
+            if last_screen.is_page() && app.screen.is_page() {
                 audio.play(SoundCue::Hold, app.config.sound_volume);
             }
             screen_opened = now;
@@ -1246,6 +1270,7 @@ fn single_render_ctx(app: &App, now: Instant) -> RenderContext {
         mode_label,
         lines_target,
         hide_active: false,
+        restart_key: app.config.key_bindings.restart,
     }
 }
 
@@ -1261,6 +1286,7 @@ fn net_render_ctx(config: &AppConfig, game: &NetGame, now: Instant) -> RenderCon
         mode_label: "VERSUS",
         lines_target: None,
         hide_active: false,
+        restart_key: config.key_bindings.restart,
     }
 }
 
@@ -1282,19 +1308,6 @@ fn opponent_slots<'a>(room: &'a NetRoom, game: &NetGame, now: Instant) -> Vec<Op
             targeted: !game.finished() && member.cid == game.target,
         })
         .collect()
-}
-
-/// Menu pages, as opposed to a game or an overlay on one.
-fn is_page(screen: Screen) -> bool {
-    matches!(
-        screen,
-        Screen::Menu { .. }
-            | Screen::Settings { .. }
-            | Screen::HighScores
-            | Screen::NetName { .. }
-            | Screen::NetJoinInput
-            | Screen::NetLobby { .. }
-    )
 }
 
 /// The highlighted entry of screens that have one.
@@ -1398,6 +1411,7 @@ fn settings_rows(config: &AppConfig) -> Vec<SettingRow> {
                     .replace(" cells/s)", "/s"),
                 SettingItem::SoundVolume => config.sound_volume.to_string(),
                 SettingItem::MusicVolume => config.music_volume.to_string(),
+                SettingItem::GameMusicVolume => config.game_music_volume.to_string(),
                 SettingItem::RotationSound => on_off(config.rotation_sound),
                 SettingItem::Ghost => on_off(config.ghost),
                 SettingItem::Grid => ["None", "Standard", "Partial", "Vertical", "Full"]
@@ -1417,6 +1431,7 @@ fn settings_rows(config: &AppConfig) -> Vec<SettingRow> {
                 SettingItem::Rotate180 => keycode_label(keys.rotate_180),
                 SettingItem::Hold => keycode_label(keys.hold),
                 SettingItem::HardDrop => keycode_label(keys.hard_drop),
+                SettingItem::Restart => keycode_label(keys.restart),
                 SettingItem::Back => String::new(),
             };
             SettingRow {
@@ -1426,6 +1441,9 @@ fn settings_rows(config: &AppConfig) -> Vec<SettingRow> {
                 gauge: match item {
                     SettingItem::SoundVolume => Some(f32::from(config.sound_volume) / 100.0),
                     SettingItem::MusicVolume => Some(f32::from(config.music_volume) / 100.0),
+                    SettingItem::GameMusicVolume => {
+                        Some(f32::from(config.game_music_volume) / 100.0)
+                    }
                     SettingItem::Shake => Some(f32::from(config.shake_pct) / 200.0),
                     _ => None,
                 },
@@ -1466,6 +1484,10 @@ fn adjust_setting(config: &mut AppConfig, item: SettingItem, direction: i32) {
         SettingItem::MusicVolume => {
             config.music_volume = clamp_u64(u64::from(config.music_volume), delta * 5, 0, 100) as u8
         }
+        SettingItem::GameMusicVolume => {
+            config.game_music_volume =
+                clamp_u64(u64::from(config.game_music_volume), delta * 5, 0, 100) as u8
+        }
         SettingItem::RotationSound => config.rotation_sound = !config.rotation_sound,
         SettingItem::Ghost => config.ghost = !config.ghost,
         SettingItem::Grid => {
@@ -1493,6 +1515,7 @@ fn apply_binding(config: &mut AppConfig, item: SettingItem, code: KeyCode) {
         SettingItem::Rotate180 => config.key_bindings.rotate_180 = code,
         SettingItem::Hold => config.key_bindings.hold = code,
         SettingItem::HardDrop => config.key_bindings.hard_drop = code,
+        SettingItem::Restart => config.key_bindings.restart = code,
         _ => {}
     }
 }
@@ -1512,18 +1535,6 @@ fn to_ui_key(code: KeyCode) -> UiKey {
         KeyCode::Backspace => UiKey::Backspace,
         KeyCode::Char(c) => UiKey::Char(c),
         _ => UiKey::Other,
-    }
-}
-
-/// Like [`to_ui_key`], with vim's `h` `j` `k` `l` as the arrow keys. Only for
-/// screens that are a list of choices: not where text is typed.
-fn to_nav_key(code: KeyCode) -> UiKey {
-    match code {
-        KeyCode::Char('h' | 'H') => UiKey::Left,
-        KeyCode::Char('j' | 'J') => UiKey::Down,
-        KeyCode::Char('k' | 'K') => UiKey::Up,
-        KeyCode::Char('l' | 'L') => UiKey::Right,
-        other => to_ui_key(other),
     }
 }
 

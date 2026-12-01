@@ -16,6 +16,8 @@ pub struct KeyBindings {
     pub hold: KeyCode,
     pub hard_drop: KeyCode,
     pub quit: KeyCode,
+    /// Starts the same mode over. A letter by default: F-keys need Fn on many laptops.
+    pub restart: KeyCode,
 }
 
 impl Default for KeyBindings {
@@ -30,6 +32,7 @@ impl Default for KeyBindings {
             hold: KeyCode::Char('c'),
             hard_drop: KeyCode::Char(' '),
             quit: KeyCode::Char('q'),
+            restart: KeyCode::Char('r'),
         }
     }
 }

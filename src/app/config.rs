@@ -22,6 +22,8 @@ pub struct AppConfig {
     pub shake_pct: u8,
     /// Menu music volume in percent (0 = off).
     pub music_volume: u8,
+    /// In-game music volume in percent (0 = off).
+    pub game_music_volume: u8,
     /// READY / GO before solo games (multiplayer rounds always count down).
     pub countdown: bool,
     pub key_bindings: KeyBindings,
@@ -48,6 +50,7 @@ impl Default for AppConfig {
             effects: 2,
             shake_pct: 100,
             music_volume: 40,
+            game_music_volume: 40,
             countdown: true,
             key_bindings: KeyBindings::default(),
         }
@@ -62,6 +65,7 @@ impl AppConfig {
         // Presentation choices are not part of the Jstris handling profile.
         let (effects, shake_pct, countdown) = (self.effects, self.shake_pct, self.countdown);
         let (sound_volume, music_volume) = (self.sound_volume, self.music_volume);
+        let game_music_volume = self.game_music_volume;
         *self = Self::default();
         self.key_bindings = bindings;
         self.ref_hz = ref_hz;
@@ -70,6 +74,7 @@ impl AppConfig {
         self.countdown = countdown;
         self.sound_volume = sound_volume;
         self.music_volume = music_volume;
+        self.game_music_volume = game_music_volume;
     }
 
     pub fn soft_drop_label(&self) -> String {

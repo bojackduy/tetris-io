@@ -528,6 +528,7 @@ fn game_screens_and_overlays_fit_any_terminal() {
         mode_label: "VERSUS",
         lines_target: None,
         hide_active: false,
+        restart_key: crossterm::event::KeyCode::Char('r'),
     };
     let results = [ResultRow {
         cid: 1,
