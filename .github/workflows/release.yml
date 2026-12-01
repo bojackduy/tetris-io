@@ -103,7 +103,12 @@ jobs:
     needs: release
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
+    # crates.io trusted publishing: bojackduy/tetris-io, release.yml and this
+    # environment are registered on the crate, so no token secret is needed.
     environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - uses: actions/checkout@v4
@@ -115,9 +120,8 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # The release above is created with GITHUB_TOKEN, which never triggers
-      # other workflows, so publish.yml's `release` trigger does not fire.
-      - name: Publish to crates.io
+      - name: Check version
+        id: version
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
@@ -128,11 +132,23 @@ jobs:
           fi
           if curl -fsS -A "tetris-io-release" "https://crates.io/api/v1/crates/tetris-io/${VERSION}" > /dev/null; then
             echo "tetris-io ${VERSION} is already on crates.io; skipping"
-            exit 0
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
-          cargo publish
+
+      # The release above is created with GITHUB_TOKEN, which never triggers
+      # other workflows, so publish.yml's `release` trigger does not fire.
+      - name: Get a crates.io token (trusted publishing)
+        if: steps.version.outputs.publish == 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish to crates.io
+        if: steps.version.outputs.publish == 'true'
+        run: cargo publish
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
   publish-npm:
     needs: release
