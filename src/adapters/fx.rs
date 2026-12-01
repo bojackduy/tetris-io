@@ -17,6 +17,16 @@ use crate::domain::state::{GameState, LockRecord};
 pub type Rgb = (u8, u8, u8);
 
 pub const WHITE: Rgb = (255, 255, 255);
+// One accent per mode and page, shared by the menu, the pages and the game HUD.
+pub const ACCENT_ENDLESS: Rgb = (200, 110, 225);
+pub const ACCENT_BLITZ: Rgb = (240, 185, 45);
+pub const ACCENT_SPRINT: Rgb = (60, 175, 240);
+pub const ACCENT_CHEESE: Rgb = (245, 135, 45);
+pub const ACCENT_HOST: Rgb = (245, 95, 150);
+pub const ACCENT_JOIN: Rgb = (240, 85, 100);
+pub const ACCENT_SCORES: Rgb = (115, 205, 85);
+pub const ACCENT_SETTINGS: Rgb = (95, 140, 245);
+pub const ACCENT_QUIT: Rgb = (160, 160, 172);
 const RED: Rgb = (215, 15, 55);
 const HOT_RED: Rgb = (255, 110, 120);
 const GREY: Rgb = (106, 106, 106);
@@ -94,6 +104,13 @@ pub fn noise(a: u64, b: u64, c: u64) -> f64 {
     ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
 }
 
+/// `k` (0..1) rounded up to one of `levels` steps. Fades change a cell's
+/// colour only a few times, so the terminal has little to repaint per frame.
+pub fn stepped(k: f64, levels: u32) -> f64 {
+    let levels = f64::from(levels.max(1));
+    (k.clamp(0.0, 1.0) * levels).ceil() / levels
+}
+
 pub fn ease_out(k: f64) -> f64 {
     1.0 - (1.0 - k.clamp(0.0, 1.0)).powi(3)
 }
@@ -163,6 +180,21 @@ pub fn tint(buf: &mut Buffer, x: i32, y: i32, toward: Rgb, k: f64) {
         cell.fg = rgb(mix(to_rgb(cell.fg), toward, k));
         if cell.bg != Color::Reset {
             cell.bg = rgb(mix(to_rgb(cell.bg), toward, k));
+        }
+    }
+}
+
+/// Darkens everything inside `rect` by `k`, for a scene behind an overlay.
+pub fn dim(buf: &mut Buffer, rect: Rect, k: f64) {
+    let rect = rect.intersection(buf.area);
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left()..rect.right() {
+            let cell = &mut buf[(x, y)];
+            if cell.fg == Color::Reset {
+                cell.fg = Color::Gray;
+            }
+            cell.modifier = Modifier::empty();
+            tint(buf, i32::from(x), i32::from(y), (0, 0, 0), k);
         }
     }
 }
@@ -257,11 +289,16 @@ fn glyph(ch: char) -> Option<[u8; 5]> {
         'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
         'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
         'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
-        '0' => [0b010, 0b101, 0b101, 0b101, 0b010],
+        '0' => [0b111, 0b101, 0b101, 0b101, 0b111],
         '1' => [0b010, 0b110, 0b010, 0b010, 0b111],
-        '2' => [0b110, 0b001, 0b010, 0b100, 0b111],
-        '3' => [0b110, 0b001, 0b010, 0b001, 0b110],
+        '2' => [0b111, 0b001, 0b111, 0b100, 0b111],
+        '3' => [0b111, 0b001, 0b111, 0b001, 0b111],
         '4' => [0b101, 0b101, 0b111, 0b001, 0b001],
+        '5' => [0b111, 0b100, 0b111, 0b001, 0b111],
+        '6' => [0b111, 0b100, 0b111, 0b101, 0b111],
+        '7' => [0b111, 0b001, 0b001, 0b001, 0b001],
+        '8' => [0b111, 0b101, 0b111, 0b101, 0b111],
+        '9' => [0b111, 0b101, 0b111, 0b001, 0b111],
         '!' => [0b010, 0b010, 0b010, 0b000, 0b010],
         ' ' => [0; 5],
         _ => return None,
@@ -424,14 +461,53 @@ struct Spark {
     color: Rgb,
 }
 
+/// A sideways jolt of the board, one step every [`KICK_STEP`] seconds. A
+/// wobble goes `+dx, -dx, +(dx-1), ...` until it dies; a punch is one step out
+/// and straight back. The board never moves vertically: a row is too coarse a
+/// step to read as a bounce. Only the board moves, so the HUD stays readable.
 #[derive(Debug, Clone, Copy)]
 struct Kick {
     at: Instant,
-    /// Sideways swing in columns; it alternates and dies away.
     dx: i32,
-    /// Rows the board dips before springing back.
-    dy: i32,
-    secs: f64,
+    wobble: bool,
+}
+
+const KICK_STEP: f64 = 0.04;
+/// Combo count (as shown, "Combo x2") from which a clear jolts the board.
+const COMBO_KICK: u32 = 2;
+/// Combo count from which the jolt is two columns.
+const COMBO_BIG_KICK: u32 = 7;
+/// Combo count from which the board frame burns.
+const COMBO_FIRE: u32 = 3;
+/// Combo count from which embers rise along the walls.
+const COMBO_EMBERS: u32 = 5;
+const COMBO_POP: f64 = 0.28;
+/// Where the clear text sits relative to the board's first cell.
+const CALLOUT_DX: f64 = -20.0;
+const CALLOUT_DY: f64 = 5.0;
+
+/// The colour a combo count burns in.
+pub fn combo_rgb(combo: u32) -> Rgb {
+    match combo {
+        0..=3 => (255, 215, 0),
+        4..=5 => (255, 140, 0),
+        6..=7 => (255, 60, 40),
+        _ => (255, 0, 200),
+    }
+}
+
+/// Fire palette for heat 0..1: embers, red, orange, yellow, white-hot.
+fn fire(heat: f64) -> Rgb {
+    let stops: [Rgb; 5] = [
+        (110, 20, 0),
+        (255, 60, 20),
+        (255, 150, 0),
+        (255, 230, 90),
+        (255, 255, 220),
+    ];
+    let t = heat.clamp(0.0, 1.0) * (stops.len() - 1) as f64;
+    let i = (t as usize).min(stops.len() - 2);
+    mix(stops[i], stops[i + 1], t - i as f64)
 }
 
 /// Effects for one running game. Feed it the state after each step with
@@ -445,6 +521,9 @@ pub struct GameFx {
     kick: Option<Kick>,
     sparks: Vec<Spark>,
     callout_at: Option<Instant>,
+    /// The combo as shown ("Combo x3" is 3), and when it last grew.
+    combo: u32,
+    combo_at: Option<Instant>,
     pending: u32,
     bar_flash: Option<Instant>,
     toast: Option<(Instant, String, Rgb)>,
@@ -462,6 +541,8 @@ impl GameFx {
             kick: None,
             sparks: Vec::new(),
             callout_at: None,
+            combo: 0,
+            combo_at: None,
             pending: 0,
             bar_flash: None,
             toast: None,
@@ -490,6 +571,16 @@ impl GameFx {
             self.seen_lock = Some(record.seq);
             self.on_lock(record, state, now);
         }
+        let combo = state.combo.saturating_sub(1);
+        if combo > self.combo {
+            self.combo_at = Some(now);
+            if self.level == FxLevel::Full && combo >= 2 {
+                self.burst(combo, now);
+            }
+        } else if combo == 0 && self.combo >= 2 && self.level == FxLevel::Full {
+            self.shatter(self.combo, now);
+        }
+        self.combo = combo;
         let pending = state.pending_garbage();
         if pending > self.pending {
             self.bar_flash = Some(now);
@@ -531,40 +622,41 @@ impl GameFx {
         if self.level != FxLevel::Full {
             return;
         }
-        let kick = if cleared > 0 {
-            let big = cleared >= 3 || state.last_clear_was_pc;
-            Kick {
-                at: now,
-                dx: if big { self.scaled(1.0) } else { 0 },
-                dy: self.scaled(if big { 1.0 } else { 0.6 }),
-                secs: if big { 0.3 } else { 0.11 },
+        // What moves the board, in columns. Plain drops and small clears do not:
+        // the board has to stay put where the next piece is being placed.
+        let combo = state.combo.saturating_sub(1);
+        let spin = state
+            .last_clear_label
+            .as_deref()
+            .is_some_and(|label| label.contains("T-Spin"));
+        let (mut cols, mut wobble) = (0, true);
+        if cleared > 0 && state.last_clear_was_pc {
+            cols = 2;
+        } else if cleared >= 4 || (cleared > 0 && spin) {
+            cols = 1;
+        } else if cleared > 0 && combo >= COMBO_KICK {
+            // A combo punches the board left, right, left as it climbs: one
+            // step out and back on each clear, so it never gets in the way.
+            cols = if combo >= COMBO_BIG_KICK { 2 } else { 1 };
+            if combo.is_multiple_of(2) {
+                cols = -cols;
             }
+            wobble = false;
+        } else if record.garbage_rows >= 4 {
+            cols = 2;
         } else if record.garbage_rows > 0 {
-            Kick {
-                at: now,
-                dx: self.scaled(if record.garbage_rows >= 4 { 2.0 } else { 1.0 }),
-                dy: 0,
-                secs: 0.3,
-            }
-        } else if record.drop_rows >= 3 {
-            Kick {
-                at: now,
-                dx: 0,
-                dy: self.scaled(0.6),
-                secs: 0.09,
-            }
-        } else {
-            Kick {
-                at: now,
-                dx: 0,
-                dy: 0,
-                secs: 0.0,
-            }
-        };
-        if kick.dx != 0 || kick.dy != 0 {
-            self.kick = Some(kick);
+            cols = 1;
         }
-        let per_row = if cleared >= 4 { 9 } else { 6 };
+        let dx = self.scaled(f64::from(cols));
+        if dx != 0 {
+            self.kick = Some(Kick {
+                at: now,
+                dx,
+                wobble,
+            });
+        }
+        let tone = if combo >= 2 { combo_rgb(combo) } else { GOLD };
+        let per_row = u64::from(if cleared >= 4 { 8 } else { 5 } + combo.min(3));
         for (n, row) in record.cleared_rows.iter().enumerate() {
             for i in 0..per_row {
                 let key = u64::from(record.seq) * 64 + n as u64 * 16 + i;
@@ -573,7 +665,7 @@ impl GameFx {
                 let color = match i % 3 {
                     0 => WHITE,
                     1 => mix(piece_rgb(record.kind), WHITE, 0.35),
-                    _ => GOLD,
+                    _ => tone,
                 };
                 self.sparks.push(Spark {
                     born: now,
@@ -588,25 +680,59 @@ impl GameFx {
         }
     }
 
-    /// Board displacement at `now`, in columns and rows.
+    /// Sparks thrown from the combo counter as it grows.
+    fn burst(&mut self, combo: u32, now: Instant) {
+        let tone = combo_rgb(combo);
+        for i in 0..u64::from((6 + combo).min(14)) {
+            let r = |salt: u64| noise(u64::from(combo) * 131 + i, salt, 17);
+            let angle = r(1) * std::f64::consts::TAU;
+            let speed = 10.0 + r(2) * 22.0;
+            self.sparks.push(Spark {
+                born: now,
+                x: CALLOUT_DX + 3.0 + r(3) * 4.0,
+                y: CALLOUT_DY + 1.0 + r(4) * 2.0,
+                // Cells are twice as tall as wide.
+                vx: angle.cos() * speed,
+                vy: angle.sin() * speed * 0.5 - 4.0,
+                life: 0.25 + r(5) * 0.3,
+                color: if i % 3 == 0 { WHITE } else { tone },
+            });
+        }
+    }
+
+    /// The counter falls apart when the combo breaks.
+    fn shatter(&mut self, combo: u32, now: Instant) {
+        let tone = combo_rgb(combo);
+        for i in 0..14u64 {
+            let r = |salt: u64| noise(u64::from(combo) * 977 + i, salt, 23);
+            self.sparks.push(Spark {
+                born: now,
+                x: CALLOUT_DX + r(1) * 7.0,
+                y: CALLOUT_DY + 1.0 + r(2) * 3.0,
+                vx: (r(3) - 0.5) * 14.0,
+                vy: -(r(4) * 6.0),
+                life: 0.4 + r(5) * 0.35,
+                color: mix(tone, (90, 90, 90), r(6) * 0.5),
+            });
+        }
+    }
+
+    /// Board displacement at `now`, in columns. Rows never move.
     pub fn offset(&self, now: Instant) -> (i32, i32) {
         let Some(kick) = self.kick else { return (0, 0) };
         if self.level != FxLevel::Full {
             return (0, 0);
         }
-        let age = now.duration_since(kick.at).as_secs_f64();
-        if age >= kick.secs {
+        let step = (now.duration_since(kick.at).as_secs_f64() / KICK_STEP) as i32;
+        if !kick.wobble {
+            return (if step == 0 { kick.dx } else { 0 }, 0);
+        }
+        let reach = kick.dx.abs() - step / 2;
+        if reach <= 0 {
             return (0, 0);
         }
-        let left = 1.0 - age / kick.secs;
-        let swing = if ((age / 0.045) as u64).is_multiple_of(2) {
-            1.0
-        } else {
-            -1.0
-        };
-        let dx = (f64::from(kick.dx) * left * swing).round() as i32;
-        let dy = if age < kick.secs * 0.5 { kick.dy } else { 0 };
-        (dx, dy)
+        let side = if step % 2 == 0 { 1 } else { -1 };
+        (reach * side * kick.dx.signum(), 0)
     }
 
     /// Draws every running effect over a playfield rendered at `rects`.
@@ -619,26 +745,23 @@ impl GameFx {
         self.draw_border(buf, rects, state, clock, full);
         self.draw_bar(buf, rects, state, now, clock, full);
         self.draw_lock(buf, rects, now, full);
-        self.draw_callout(buf, rects, now, full);
+        if self.combo >= 2 && !state.game_over {
+            self.draw_combo(buf, rects, state, now, clock, full);
+        } else {
+            self.draw_callout(buf, rects, now, full);
+        }
+        self.draw_toast(buf, rects, now);
         if full {
             self.draw_sparks(buf, rects, now);
         }
         self.draw_end(buf, rects, now, full);
-        let (dx, dy) = self.offset(now);
-        // The board dips with its status line when there is a spare row below;
-        // otherwise it jolts into the spare row above, or stays level.
-        let field = rects.playfield;
-        let below =
-            i32::from(buf.area.bottom()) - i32::from(field.bottom().max(rects.status.bottom()));
-        let above = i32::from(field.top()) - i32::from(buf.area.top());
-        if dy > 0 && below >= dy {
-            shift(buf, rects.status, dx, dy);
-            shift(buf, field, dx, dy);
-        } else if dy > 0 && above >= dy {
-            shift(buf, field, dx, -dy);
-        } else {
-            shift(buf, field, dx, 0);
-        }
+        // The garbage bar travels with the board.
+        let moving = Rect {
+            x: rects.bar.x,
+            width: rects.board_box.right().saturating_sub(rects.bar.x),
+            ..rects.board_box
+        };
+        shift(buf, moving, self.offset(now).0, 0);
         if full && let Some((at, true)) = self.end {
             draw_confetti(buf, rects.playfield, now.duration_since(at).as_secs_f64());
         }
@@ -668,6 +791,10 @@ impl GameFx {
             paint_border(buf, rects.board_box, |_| colour);
             return;
         }
+        if self.combo >= COMBO_FIRE {
+            self.draw_fire(buf, rects, clock, full);
+            return;
+        }
         let heat = match state.b2b {
             0 => return,
             1 => mix(BORDER, GOLD, 0.6),
@@ -683,6 +810,60 @@ impl GameFx {
             let behind = (lead - at).rem_euclid(1.0);
             mix(heat, WHITE, (1.0 - behind / 0.12).clamp(0.0, 1.0) * 0.8)
         });
+    }
+
+    /// The board frame burns while a combo runs, hotter as it grows.
+    fn draw_fire(&self, buf: &mut Buffer, rects: &GameRects, clock: f64, full: bool) {
+        let frame = rects.board_box;
+        let power = (0.35 + 0.09 * f64::from(self.combo)).min(1.0);
+        if !full {
+            let colour = combo_rgb(self.combo);
+            paint_border(buf, frame, |_| colour);
+            return;
+        }
+        // Eight flickers a second in five shades: lively, yet most cells keep
+        // their colour from one frame to the next.
+        let tick = (clock * 8.0) as u64;
+        for y in frame.top()..frame.bottom() {
+            for x in frame.left()..frame.right() {
+                let edge = x == frame.left()
+                    || x + 1 == frame.right()
+                    || y == frame.top()
+                    || y + 1 == frame.bottom();
+                if !edge {
+                    continue;
+                }
+                if let Some(cell) = cell_mut(buf, i32::from(x), i32::from(y))
+                    && is_box_drawing(cell.symbol())
+                {
+                    // The pattern climbs, so the flames lick upwards.
+                    let flicker = noise(u64::from(x), u64::from(y) + tick, 31);
+                    let low = f64::from(y - frame.top()) / f64::from(frame.height.max(1));
+                    cell.fg = rgb(fire(
+                        power * stepped(0.35 + 0.65 * flicker, 5) * stepped(0.6 + 0.4 * low, 3),
+                    ));
+                }
+            }
+        }
+        if self.combo < COMBO_EMBERS {
+            return;
+        }
+        // Embers rise through the empty cells beside the walls.
+        let board = rects.board;
+        let height = f64::from(board.height.max(1));
+        for i in 0..u64::from(self.combo.min(10)) {
+            let r = |salt: u64| noise(i, salt, 41);
+            let rise = (clock * (7.0 + r(1) * 9.0) + r(2) * height).rem_euclid(height);
+            let inset = (r(3) * 3.0) as i32;
+            let x = if i % 2 == 0 {
+                i32::from(board.left()) + inset
+            } else {
+                i32::from(board.right()) - 1 - inset
+            };
+            let y = i32::from(board.bottom()) - 1 - rise as i32;
+            let symbol = if rise / height < 0.5 { "'" } else { "." };
+            put_behind(buf, x, y, symbol, fire(power * (1.0 - rise / height)));
+        }
     }
 
     fn draw_bar(
@@ -734,6 +915,11 @@ impl GameFx {
             if age >= CLEAR_GLOW {
                 return;
             }
+            let glow = if self.combo >= 2 {
+                mix(combo_rgb(self.combo), WHITE, 0.55)
+            } else {
+                WHITE
+            };
             for row in &record.cleared_rows {
                 for x in 0..BOARD_WIDTH as i32 {
                     let Some((sx, sy)) = screen(x, *row as i32) else {
@@ -741,9 +927,9 @@ impl GameFx {
                     };
                     for sx in [sx, sx + 1] {
                         if full && age < CLEAR_BAR {
-                            put(buf, sx, sy, "█", WHITE);
+                            put(buf, sx, sy, "█", glow);
                         } else {
-                            tint(buf, sx, sy, WHITE, 0.75 * (1.0 - age / CLEAR_GLOW));
+                            tint(buf, sx, sy, glow, 0.75 * stepped(1.0 - age / CLEAR_GLOW, 4));
                         }
                     }
                 }
@@ -755,7 +941,7 @@ impl GameFx {
         if age < LOCK_FLASH {
             for (x, y) in record.cells {
                 if let Some((sx, sy)) = screen(x, y - lift) {
-                    let k = 0.85 * (1.0 - age / LOCK_FLASH);
+                    let k = 0.85 * stepped(1.0 - age / LOCK_FLASH, 3);
                     tint(buf, sx, sy, WHITE, k);
                     tint(buf, sx + 1, sy, WHITE, k);
                 }
@@ -772,8 +958,8 @@ impl GameFx {
                     let Some((sx, sy)) = screen(x, top - step) else {
                         continue;
                     };
-                    let fade =
-                        (1.0 - age / TRAIL) * (1.0 - f64::from(step) / f64::from(length + 1));
+                    let fade = stepped(1.0 - age / TRAIL, 3)
+                        * (1.0 - f64::from(step) / f64::from(length + 1));
                     let symbol = if fade > 0.5 { "▒" } else { "░" };
                     let colour = mix((0, 0, 0), colour, 0.25 + 0.75 * fade);
                     put_behind(buf, sx, sy, symbol, colour);
@@ -787,8 +973,8 @@ impl GameFx {
         let area = rects.callout;
         if let Some(at) = self.callout_at {
             let age = now.duration_since(at).as_secs_f64();
-            let fade = ((age - CALLOUT_HOLD) / CALLOUT_FADE).clamp(0.0, 1.0) * 0.65;
-            let flash = (1.0 - age / CALLOUT_FLASH).clamp(0.0, 1.0);
+            let fade = stepped((age - CALLOUT_HOLD) / CALLOUT_FADE, 4) * 0.65;
+            let flash = stepped(1.0 - age / CALLOUT_FLASH, 4);
             for y in i32::from(area.top())..i32::from(area.bottom()) {
                 for x in i32::from(area.left())..i32::from(area.right()) {
                     if flash > 0.0 {
@@ -802,6 +988,68 @@ impl GameFx {
                 spread_line(buf, area);
             }
         }
+    }
+
+    /// The combo counter: block digits that pop and flare each time it grows.
+    fn draw_combo(
+        &self,
+        buf: &mut Buffer,
+        rects: &GameRects,
+        state: &GameState,
+        now: Instant,
+        clock: f64,
+        full: bool,
+    ) {
+        let area = rects.callout;
+        if area.height < BIG_TEXT_ROWS + 1 || area.width < 8 {
+            return;
+        }
+        let label = state.last_clear_label.as_deref().unwrap_or("");
+        let part = |prefix: &str| label.split(" | ").find(|p| p.starts_with(prefix));
+        let name = label
+            .split(" | ")
+            .next()
+            .filter(|p| !p.starts_with("Combo"))
+            .unwrap_or("");
+        for y in area.top()..area.bottom() {
+            for x in area.left()..area.right() {
+                if let Some(cell) = cell_mut(buf, i32::from(x), i32::from(y)) {
+                    cell.reset();
+                }
+            }
+        }
+        let age = self
+            .combo_at
+            .map_or(9.0, |at| now.duration_since(at).as_secs_f64());
+        let pop = (1.0 - age / COMBO_POP).clamp(0.0, 1.0);
+        let base = if self.combo >= 10 && full {
+            // Past ten it cycles through the whole palette.
+            combo_rgb(2 + ((clock * 6.0) as u32 % 4) * 2)
+        } else {
+            combo_rgb(self.combo)
+        };
+        let ink = mix(base, WHITE, pop);
+        let (x, y) = (i32::from(area.x), i32::from(area.y));
+        put_str(buf, x, y, name, mix(WHITE, base, 1.0 - pop), true);
+        let digits = self.combo.to_string();
+        let width = big_text_width(&digits, 2);
+        // The number jumps a column to the right for the first instant.
+        let jump = i32::from(full && age < 0.05);
+        big_text(buf, x + jump, y + 1, &digits, 2, |_, _| ink);
+        let side = x + i32::from(width) + 2;
+        if side + 5 <= i32::from(area.right()) {
+            put_str(buf, side, y + 1, "COMBO", ink, true);
+            if let Some(b2b) = part("B2B") {
+                put_str(buf, side, y + 2, b2b, (15, 155, 215), true);
+            }
+            if part("Perfect").is_some() {
+                put_str(buf, side, y + 3, "PERFECT!", GOLD, true);
+            }
+        }
+    }
+
+    fn draw_toast(&self, buf: &mut Buffer, rects: &GameRects, now: Instant) {
+        let area = rects.callout;
         if let Some((at, text, color)) = &self.toast {
             let age = now.duration_since(*at).as_secs_f64();
             if age < TOAST && area.height > 0 {
@@ -823,7 +1071,8 @@ impl GameFx {
     fn draw_sparks(&self, buf: &mut Buffer, rects: &GameRects, now: Instant) {
         let field = rects.playfield;
         for spark in &self.sparks {
-            let t = now.duration_since(spark.born).as_secs_f64();
+            // Sparks step 30 times a second: half the repainting of every frame.
+            let t = (now.duration_since(spark.born).as_secs_f64() * 30.0).floor() / 30.0;
             if t >= spark.life {
                 continue;
             }

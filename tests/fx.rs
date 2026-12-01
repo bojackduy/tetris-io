@@ -20,7 +20,7 @@ use tetris_io::domain::command::Command;
 use tetris_io::domain::events::Event;
 use tetris_io::domain::piece::PieceType;
 use tetris_io::domain::rules::{RulesConfig, step};
-use tetris_io::domain::state::GameState;
+use tetris_io::domain::state::{GameState, LockRecord};
 
 const RULES: RulesConfig = RulesConfig {
     gravity_ms: 1000,
@@ -181,20 +181,15 @@ fn a_locked_piece_flashes_white_and_a_long_drop_leaves_a_fading_trail() {
     let above = at(&rects, 4, BOTTOM - 1);
     assert_ne!(plain[above].symbol(), "▒");
 
-    // The board has dipped one row on impact (see the bounce test), so look one row down.
     let (early, _) = frame((80, 30), &state, Some(&fx), t0 + ms(10));
-    let Color::Rgb(r, g, b) = early[(cell.0, cell.1 + 1)].fg else {
+    let Color::Rgb(r, g, b) = early[cell].fg else {
         panic!("flash colour is rgb");
     };
     assert!(
         r > 150 && g > 200 && b > 230,
         "flash is near white, got {r},{g},{b}"
     );
-    assert_eq!(
-        early[(above.0, above.1 + 1)].symbol(),
-        "▒",
-        "trail above the piece"
-    );
+    assert_eq!(early[above].symbol(), "▒", "trail above the piece");
 
     let (late, _) = frame((80, 30), &state, Some(&fx), t0 + ms(400));
     assert_eq!(late, plain, "everything has settled 0.4 s later");
@@ -292,57 +287,216 @@ fn garbage_shakes_the_board_by_the_shake_setting_and_only_when_effects_are_full(
     let (plain, rects) = frame((80, 24), &state, None, t0);
     let (shaken, _) = frame((80, 24), &state, Some(&fx), t0 + ms(5));
     let corner = (rects.board_box.x, rects.board_box.y);
-    assert_eq!(plain[corner].symbol(), "┌");
+    assert_eq!(plain[corner].symbol(), "┏");
     assert_eq!(
         shaken[(corner.0 + 2, corner.1)].symbol(),
-        "┌",
-        "the whole playfield moved"
+        "┏",
+        "the board moved"
     );
-    assert_ne!(shaken[corner].symbol(), "┌");
+    // The HUD beside it holds still, so it stays readable.
+    let hud = Rect {
+        width: 14,
+        ..rects.playfield
+    };
+    assert_eq!(symbols(&shaken, hud), symbols(&plain, hud));
+    assert_ne!(shaken[corner].symbol(), "┏");
+}
+
+/// A lock that cleared `cleared` rows while the shown combo is `combo`.
+fn clear_with_combo(state: &mut GameState, seq: u32, cleared: usize, combo: u32, label: &str) {
+    state.combo = combo + 1;
+    state.last_clear_label = Some(label.to_string());
+    state.last_lock = Some(LockRecord {
+        seq,
+        kind: PieceType::T,
+        cells: [(3, BOTTOM), (4, BOTTOM), (5, BOTTOM), (4, BOTTOM - 1)],
+        drop_rows: 10,
+        cleared_rows: (0..cleared).map(|i| BOTTOM as usize - i).collect(),
+        garbage_rows: 0,
+    });
+}
+
+/// Columns the board is off by, sampled every 4 ms for half a second.
+fn swing(fx: &GameFx, t0: Instant) -> Vec<i32> {
+    (0..125)
+        .map(|i| fx.offset(t0 + ms(i * 4)))
+        .map(|(dx, dy)| {
+            assert_eq!(dy, 0, "the board never moves vertically");
+            dx
+        })
+        .collect()
 }
 
 #[test]
-fn the_impact_dips_the_board_where_there_is_room_and_never_off_screen() {
+fn the_board_only_moves_for_big_moments_and_never_for_long() {
     let t0 = Instant::now();
+    let moved = |cleared: usize, combo: u32, label: &str| {
+        let mut state = GameState::new(3);
+        let mut fx = GameFx::new(FxLevel::Full, 100, t0);
+        clear_with_combo(&mut state, 0, cleared, combo, label);
+        fx.observe(&state, t0);
+        let path = swing(&fx, t0);
+        let widest = path.iter().map(|dx| dx.abs()).max().unwrap_or(0);
+        let last = path
+            .iter()
+            .rposition(|dx| *dx != 0)
+            .map_or(0, |i| (i as u64 + 1) * 4);
+        (widest, last)
+    };
+    // Everyday placements leave the board exactly where it is.
     let mut state = state_starting_with_i();
+    let mut fx = GameFx::new(FxLevel::Full, 200, t0);
     hard_drop(&mut state);
-    let mut fx = GameFx::new(FxLevel::Full, 100, t0);
     fx.observe(&state, t0);
-    assert_eq!(fx.offset(t0 + ms(10)), (0, 1));
-    assert_eq!(
-        fx.offset(t0 + ms(120)),
-        (0, 0),
-        "a drop bounce is over within 0.1 s"
+    assert!(
+        swing(&fx, t0).iter().all(|dx| *dx == 0),
+        "a hard drop does not move the board"
     );
+    assert_eq!(moved(1, 0, "Single"), (0, 0));
+    assert_eq!(moved(2, 1, "Double | Combo x1"), (0, 0));
+    assert_eq!(moved(3, 0, "Triple"), (0, 0));
 
-    let top_left = |size| {
-        let (plain, rects) = frame(size, &state, None, t0);
-        let (dipped, _) = frame(size, &state, Some(&fx), t0 + ms(10));
-        let corner = rects.board_box;
-        assert_eq!(plain[(corner.x, corner.y)].symbol(), "┌");
-        let status = symbols(
-            &dipped,
+    // Big clears: one column, there and back, done in 80 ms.
+    assert_eq!(moved(4, 0, "Quad | B2B x1"), (1, 80));
+    assert_eq!(moved(2, 0, "T-Spin Double | B2B x1"), (1, 80));
+    // Combos from x2: one punch out and back per clear, 40 ms; two columns from x7.
+    assert_eq!(moved(1, 2, "Single | Combo x2"), (1, 40));
+    assert_eq!(moved(1, 6, "Single | Combo x6"), (1, 40));
+    assert_eq!(moved(1, 7, "Single | Combo x7"), (2, 40));
+    assert_eq!(moved(1, 15, "Single | Combo x15"), (2, 40));
+    // A quad inside a combo still gets the full wobble.
+    assert_eq!(moved(4, 5, "Quad | B2B x1 | Combo x5"), (1, 80));
+
+    // The punches alternate sides as the combo climbs, so a run of clears
+    // rocks the board left, right, left.
+    let punch = |combo: u32| {
+        let mut state = GameState::new(3);
+        let mut fx = GameFx::new(FxLevel::Full, 100, t0);
+        clear_with_combo(&mut state, 0, 1, combo, "Single");
+        fx.observe(&state, t0);
+        [0, 39, 40].map(|at| fx.offset(t0 + ms(at)).0)
+    };
+    assert_eq!(punch(3), [1, 1, 0]);
+    assert_eq!(punch(4), [-1, -1, 0]);
+    assert_eq!(punch(7), [2, 2, 0]);
+    assert_eq!(punch(8), [-2, -2, 0]);
+    let mut state = GameState::new(3);
+    clear_with_combo(&mut state, 0, 1, 3, "Single | Combo x3");
+    // Calm and the shake setting switch it off.
+    for (level, pct) in [(FxLevel::Calm, 200), (FxLevel::Full, 0)] {
+        let mut fx = GameFx::new(level, pct, t0);
+        fx.observe(&state, t0);
+        assert!(swing(&fx, t0).iter().all(|dx| *dx == 0));
+    }
+}
+
+#[test]
+fn a_combo_shows_a_growing_counter_sets_the_frame_on_fire_and_shatters_when_it_breaks() {
+    let t0 = Instant::now();
+    let mut state = GameState::new(3);
+    let mut fx = GameFx::new(FxLevel::Full, 0, t0);
+    let digits = |buf: &Buffer, rects: &GameRects| {
+        symbols(
+            buf,
             Rect {
-                y: 0,
-                height: size.1,
-                ..rects.status
+                y: rects.callout.y + 1,
+                height: 3,
+                ..rects.callout
             },
         )
-        .contains("ENDLESS");
-        let moved = [-1i32, 0, 1].into_iter().find(|dy| {
-            u16::try_from(i32::from(corner.y) + dy)
-                .ok()
-                .and_then(|y| dipped.cell((corner.x, y)))
-                .is_some_and(|cell| cell.symbol() == "┌")
-        });
-        (moved, status)
+        .chars()
+        .filter(|c| "█▀▄".contains(*c))
+        .count()
     };
-    // Tall terminal: down, taking the status line along.
-    assert_eq!(top_left((80, 30)), (Some(1), true));
-    // 80x24 has its spare row above the playfield: the board jolts up, status untouched.
-    assert_eq!(top_left((80, 24)), (Some(-1), true));
-    // No spare row at all: it stays level.
-    assert_eq!(top_left((80, 23)), (Some(0), true));
+
+    // Combo x1 is just the text line.
+    clear_with_combo(&mut state, 0, 1, 1, "Single | Combo x1");
+    fx.observe(&state, t0);
+    let (buf, rects) = frame((80, 24), &state, Some(&fx), t0 + ms(300));
+    assert_eq!(digits(&buf, &rects), 0);
+    let quiet_frame = buf[(rects.board_box.x, rects.board_box.y + 10)].fg;
+
+    // From x2 the counter is drawn in block digits, white at first, then its colour.
+    clear_with_combo(&mut state, 1, 2, 2, "Double | Combo x2");
+    let t1 = t0 + ms(500);
+    fx.observe(&state, t1);
+    let (pop, _) = frame((80, 24), &state, Some(&fx), t1 + ms(10));
+    let (settled, _) = frame((80, 24), &state, Some(&fx), t1 + ms(400));
+    assert!(digits(&settled, &rects) >= 6, "block digit for 2");
+    let text = symbols(&settled, rects.callout);
+    assert!(text.contains("Double") && text.contains("COMBO"), "{text}");
+    let digit_cell = (rects.callout.x..rects.callout.right())
+        .map(|x| (x, rects.callout.y + 1))
+        .find(|at| "█▀▄".contains(settled[*at].symbol()))
+        .expect("digit");
+    assert_eq!(
+        settled[digit_cell].fg,
+        Color::Rgb(255, 215, 0),
+        "x2 is gold"
+    );
+    let Color::Rgb(_, _, blue) = pop[(digit_cell.0 + 1, digit_cell.1)].fg else {
+        panic!("rgb");
+    };
+    assert!(blue > 200, "it flashes white as it lands");
+    assert_eq!(
+        settled[(rects.board_box.x, rects.board_box.y + 10)].fg,
+        quiet_frame,
+        "no fire below x3"
+    );
+
+    // From x3 the frame burns and flickers; the count changes colour as it climbs.
+    clear_with_combo(&mut state, 2, 1, 6, "Single | Combo x6");
+    let t2 = t1 + ms(500);
+    fx.observe(&state, t2);
+    let wall = (rects.board_box.x, rects.board_box.y + 10);
+    let (a, _) = frame((80, 24), &state, Some(&fx), t2 + ms(400));
+    let (b, _) = frame((80, 24), &state, Some(&fx), t2 + ms(700));
+    assert_ne!(a[wall].fg, quiet_frame);
+    let frame_colours = |buf: &Buffer| -> Vec<Color> {
+        (rects.board_box.top()..rects.board_box.bottom())
+            .map(|y| buf[(rects.board_box.x, y)].fg)
+            .collect()
+    };
+    assert_ne!(frame_colours(&a), frame_colours(&b), "the fire flickers");
+    assert!(
+        symbols(&a, rects.board).matches('\'').count()
+            + symbols(&a, rects.board).matches('.').count()
+            >= 2,
+        "embers from x5"
+    );
+    let six = (rects.callout.x..rects.callout.right())
+        .map(|x| (x, rects.callout.y + 1))
+        .find(|at| "█▀▄".contains(a[*at].symbol()))
+        .expect("digit");
+    assert_eq!(a[six].fg, Color::Rgb(255, 60, 40), "x6 is red");
+
+    // Calm: steady colour, nothing flickers or flies.
+    let mut calm = GameFx::new(FxLevel::Calm, 100, t0);
+    calm.observe(&state, t2);
+    let (c1, _) = frame((80, 24), &state, Some(&calm), t2 + ms(400));
+    let (c2, _) = frame((80, 24), &state, Some(&calm), t2 + ms(700));
+    assert_eq!(c1, c2);
+    assert_eq!(c1[wall].fg, Color::Rgb(255, 60, 40));
+    assert!(digits(&c1, &rects) >= 6);
+
+    // A placement that clears nothing ends it: the number bursts into pieces.
+    state.combo = 0;
+    let t3 = t2 + ms(1000);
+    fx.observe(&state, t3);
+    let (broken, _) = frame((80, 24), &state, Some(&fx), t3 + ms(120));
+    assert_eq!(digits(&broken, &rects), 0, "the counter is gone");
+    let shards = symbols(&broken, rects.playfield)
+        .chars()
+        .filter(|c| matches!(c, '*' | '+'))
+        .count();
+    assert!(shards >= 4, "shards fly, saw {shards}");
+    assert_eq!(broken[wall].fg, quiet_frame, "the fire is out");
+    let (after, _) = frame((80, 24), &state, Some(&fx), t3 + ms(1200));
+    let shards = symbols(&after, rects.playfield)
+        .chars()
+        .filter(|c| matches!(c, '*' | '+'))
+        .count();
+    assert_eq!(shards, 0);
 }
 
 #[test]
@@ -715,10 +869,10 @@ fn rects_match_where_the_playfield_is_drawn() {
     let (buf, rects) = frame((80, 24), &state, None, Instant::now());
     assert_eq!(rects, game_rects(Rect::new(0, 0, 80, 24)));
     assert_eq!((rects.board.width, rects.board.height), (20, 20));
-    assert_eq!(buf[(rects.board_box.x, rects.board_box.y)].symbol(), "┌");
+    assert_eq!(buf[(rects.board_box.x, rects.board_box.y)].symbol(), "┏");
     assert_eq!(
         buf[(rects.board_box.right() - 1, rects.board_box.bottom() - 1)].symbol(),
-        "┘"
+        "┛"
     );
     assert!(symbols(&buf, rects.status).contains("ENDLESS"));
     assert!(

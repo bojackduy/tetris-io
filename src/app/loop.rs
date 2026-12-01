@@ -5,13 +5,17 @@ use std::time::{Duration, Instant};
 
 use crate::adapters::audio::{Audio, SoundCue};
 use crate::adapters::fx::{DISSOLVE_SECS, FxLevel, GameFx, dissolve, draw_ready_go};
-use crate::adapters::input::{InputConfig, InputState, KeyBindings, keycode_label};
+use crate::adapters::input::{InputConfig, InputState, keycode_label};
 use crate::adapters::menu::{MenuAnim, flash_slab, render_menu};
 use crate::adapters::net::parse_endpoint;
 use crate::adapters::net::wire::{NAME_MAX_CHARS, clean_name};
 use crate::adapters::render::{
     OpponentSlot, RenderContext, ResultsView, VersusView, render_game, render_game_over,
-    render_info_screen, render_pause, render_results_overlay, render_settings, render_versus,
+    render_pause, render_results_overlay, render_versus,
+};
+use crate::adapters::screens::{
+    LobbyPlayer, LobbyView, SaveView, ScoreRow, ScreenAnim, SettingRow, render_high_scores,
+    render_join, render_lobby, render_save_score, render_settings,
 };
 use crate::domain::command::Command;
 use crate::domain::events::Event as GameEvent;
@@ -37,7 +41,7 @@ use crate::app::storage::{HighScore, Storage};
 use crate::app::versus::{NetGame, NetRoom, RoomEvent};
 use crate::application::flow::{
     GAME_OVER_ITEMS, GameMode, NET_OVER_ITEMS, PAUSE_ITEMS, SETTINGS_ITEMS, Screen, SettingItem,
-    clamp_u64, format_time_mmss, menu_items,
+    clamp_u64, menu_items,
 };
 use crate::application::gameplay::{SinglePlayerStep, advance_single_player, frame_dt_ms};
 use crate::application::model::AppState;
@@ -240,10 +244,10 @@ pub fn run() -> io::Result<()> {
 
     // Presentation clocks: what the menu and screen changes animate from.
     let mut last_screen = app.screen;
-    let mut menu_opened = Instant::now();
-    let mut menu_moved = menu_opened;
-    let mut menu_selected = 0usize;
-    let mut menu_previous = 0usize;
+    let mut screen_opened = Instant::now();
+    let mut sel_moved = screen_opened;
+    let mut sel_now = 0usize;
+    let mut sel_previous = 0usize;
     let mut menu_slab = Rect::default();
     let mut last_frame: Option<Buffer> = None;
     let mut transition: Option<(Instant, Buffer)> = None;
@@ -864,12 +868,10 @@ pub fn run() -> io::Result<()> {
         let level = FxLevel::from_setting(app.config.effects);
         let secs = |since: Instant| now.duration_since(since).as_secs_f64();
         if std::mem::discriminant(&app.screen) != std::mem::discriminant(&last_screen) {
-            if let Screen::Menu { selected } = app.screen {
-                menu_opened = now;
-                menu_moved = now;
-                menu_selected = selected;
-                menu_previous = selected;
-            }
+            screen_opened = now;
+            sel_moved = now;
+            sel_now = selection_of(app.screen);
+            sel_previous = sel_now;
             // Resuming must show the board at once.
             let resumed = matches!(app.screen, Screen::Playing)
                 && matches!(last_screen, Screen::Paused { .. });
@@ -884,13 +886,16 @@ pub fn run() -> io::Result<()> {
                 transition = Some((now, old));
             }
         }
-        if let Screen::Menu { selected } = app.screen
-            && selected != menu_selected
-        {
-            menu_previous = menu_selected;
-            menu_selected = selected;
-            menu_moved = now;
+        if selection_of(app.screen) != sel_now {
+            sel_previous = sel_now;
+            sel_now = selection_of(app.screen);
+            sel_moved = now;
         }
+        let anim = ScreenAnim {
+            level,
+            opened: secs(screen_opened),
+            moved: secs(sel_moved),
+        };
         last_screen = app.screen;
         terminal.backend_mut().execute(BeginSynchronizedUpdate)?;
         let completed = terminal.draw(|f| {
@@ -907,27 +912,20 @@ pub fn run() -> io::Result<()> {
                         selected,
                         MenuAnim {
                             level,
-                            opened: secs(menu_opened),
-                            selected_for: secs(menu_moved),
-                            previous: menu_previous,
+                            opened: anim.opened,
+                            selected_for: anim.moved,
+                            previous: sel_previous,
                         },
                     );
                 }
                 Screen::Settings { selected, capture } => {
-                    let items = settings_lines(&app.config);
-                    let footer = if let Some(item) = capture {
-                        format!("Press a key for {} (Esc to cancel)", item.label())
-                    } else {
-                        format!(
-                            "Enter: apply/rebind   ◂▸: adjust   Esc: back{}",
-                            if audio.available() {
-                                ""
-                            } else {
-                                "   Audio unavailable"
-                            }
-                        )
+                    let rows = settings_rows(&app.config);
+                    let status = match capture {
+                        Some(item) => format!("PRESS A KEY FOR {}", item.label().to_uppercase()),
+                        None if !audio.available() => "AUDIO UNAVAILABLE".to_string(),
+                        None => "CHANGES SAVE AS YOU GO".to_string(),
                     };
-                    render_settings(f, "Settings", &items, selected, &footer);
+                    render_settings(f, &rows, selected, capture.is_some(), &status, anim);
                 }
                 Screen::Playing => {
                     let ready = app.session.ready_go(now);
@@ -961,37 +959,61 @@ pub fn run() -> io::Result<()> {
                     render_game_over(f, &app.session.state, ctx, selected, title);
                 }
                 Screen::NameEntry => {
-                    let mut lines = vec![
-                        "Enter your name".to_string(),
-                        format!("> {}", app.name_input),
-                    ];
-                    if let Some(score) = &app.pending_score {
-                        lines.push(format!("Score {:06}", score.score));
-                        lines.push(format!("Lines {:02}", score.lines));
-                        lines.push(format!("Time {}", format_time_mmss(score.time_secs)));
-                        lines.push(format!("Mode {}", score.mode));
-                    }
-                    render_info_screen(f, "SAVE SCORE", &lines, "Enter: save   Esc: default");
+                    let score = app.pending_score.as_ref();
+                    render_save_score(
+                        f,
+                        &SaveView {
+                            name: &app.name_input,
+                            score: score.map_or(0, |s| s.score),
+                            lines: score.map_or(0, |s| s.lines),
+                            time_secs: score.map_or(0, |s| s.time_secs),
+                            mode: score.map_or("", |s| s.mode.as_str()),
+                        },
+                        anim,
+                    );
                 }
                 Screen::HighScores => {
-                    let lines = high_score_lines(&app.high_scores);
-                    render_info_screen(f, "HIGH SCORES", &lines, "Esc: back");
+                    let rows: Vec<ScoreRow> = app
+                        .high_scores
+                        .iter()
+                        .map(|score| ScoreRow {
+                            name: score.name.trim(),
+                            score: score.score,
+                            lines: score.lines,
+                            time_secs: score.time_secs,
+                            mode: &score.mode,
+                        })
+                        .collect();
+                    render_high_scores(f, &rows, anim);
                 }
                 Screen::NetJoinInput => {
-                    let mut lines = vec![
-                        "Enter host:port, or the room's http(s) URL".to_string(),
-                        app.join_input.clone(),
-                    ];
-                    if let Some(err) = &app.join_error {
-                        lines.push(String::new());
-                        lines.push(err.clone());
-                    }
-                    render_info_screen(f, "JOIN MULTIPLAYER", &lines, "Enter: connect   Esc: back");
+                    render_join(f, &app.join_input, app.join_error.as_deref(), anim);
                 }
                 Screen::NetLobby { renaming } => {
                     if let Some(room) = &app.net {
-                        let (lines, footer) = lobby_lines(room, renaming, &app.name_input);
-                        render_info_screen(f, "MULTIPLAYER ROOM", &lines, footer);
+                        let players: Vec<LobbyPlayer> = room
+                            .members
+                            .iter()
+                            .map(|member| LobbyPlayer {
+                                name: &member.name,
+                                wins: member.wins,
+                                host: member.cid == room.host,
+                                you: member.cid == room.my_cid,
+                            })
+                            .collect();
+                        let view = LobbyView {
+                            connected: room.connected,
+                            address: &room.address,
+                            hosted_port: room.hosted_port(),
+                            players: &players,
+                            max_players: room.conf.max_players,
+                            is_host: room.is_host(),
+                            round_running: room.round_running,
+                            last_winner: room.results.first().map(|row| row.name.as_str()),
+                            notice: room.notice.as_deref(),
+                            renaming: renaming.then_some(app.name_input.as_str()),
+                        };
+                        render_lobby(f, &view, anim);
                     }
                 }
                 Screen::NetPlaying => {
@@ -1058,9 +1080,11 @@ pub fn run() -> io::Result<()> {
                 dissolve(f.buffer_mut(), old, secs(*at) / DISSOLVE_SECS);
             }
         })?;
-        if level == FxLevel::Full {
-            last_frame = Some(completed.buffer.clone());
-        }
+        // Kept for the dissolve into the next screen. Not while a game runs:
+        // nothing may be added to the path from a key to the screen.
+        last_frame = (level == FxLevel::Full
+            && !matches!(app.screen, Screen::Playing | Screen::NetPlaying))
+        .then(|| completed.buffer.clone());
         if transition
             .as_ref()
             .is_some_and(|(at, _)| secs(*at) >= DISSOLVE_SECS)
@@ -1145,63 +1169,16 @@ fn opponent_slots<'a>(room: &'a NetRoom, game: &NetGame, now: Instant) -> Vec<Op
         .collect()
 }
 
-fn lobby_lines(room: &NetRoom, renaming: bool, name_input: &str) -> (Vec<String>, &'static str) {
-    if !room.connected {
-        return (
-            vec![format!("Connecting to {} ...", room.address)],
-            "Esc: cancel",
-        );
+/// The highlighted entry of screens that have one.
+fn selection_of(screen: Screen) -> usize {
+    match screen {
+        Screen::Menu { selected }
+        | Screen::Settings { selected, .. }
+        | Screen::Paused { selected }
+        | Screen::GameOver { selected }
+        | Screen::NetOver { selected } => selected,
+        _ => 0,
     }
-    let mut lines = Vec::new();
-    match room.hosted_port() {
-        Some(port) => {
-            lines.push(format!("Hosting on port {port}. Others join with:"));
-            lines.push(format!("  LAN       {}", room.address));
-            lines.push(format!("  Internet  the https URL of `ngrok http {port}`"));
-        }
-        None => lines.push(format!("Joined {}", room.address)),
-    }
-    lines.push(String::new());
-    lines.push(format!(
-        "Players {}/{}",
-        room.members.len(),
-        room.conf.max_players
-    ));
-    for member in &room.members {
-        lines.push(format!(
-            " {} {:<15} {:>2} wins{}",
-            if member.cid == room.host { "★" } else { " " },
-            member.name,
-            member.wins,
-            if member.cid == room.my_cid {
-                "  (you)"
-            } else {
-                ""
-            },
-        ));
-    }
-    if room.round_running {
-        lines.push(String::new());
-        lines.push("Round in progress - you join the next one".to_string());
-    } else if let Some(winner) = room.results.first() {
-        lines.push(String::new());
-        lines.push(format!("Last round won by {}", winner.name));
-    }
-    if let Some(notice) = &room.notice {
-        lines.push(String::new());
-        lines.push(notice.clone());
-    }
-    if renaming {
-        lines.push(String::new());
-        lines.push(format!("New name: {name_input}_"));
-        return (lines, "Enter: save   Esc: cancel");
-    }
-    let footer = if room.is_host() {
-        "Enter: start round   N: rename   Esc: close room"
-    } else {
-        "Waiting for the host   N: rename   Esc: leave"
-    };
-    (lines, footer)
 }
 
 fn count_finesse_inputs(commands: &[Command]) -> u32 {
@@ -1273,102 +1250,60 @@ fn event_sounds(
     sounds
 }
 
-fn settings_lines(config: &AppConfig) -> Vec<String> {
-    let KeyBindings {
-        move_left,
-        move_right,
-        soft_drop,
-        rotate_left,
-        rotate_right,
-        rotate_180,
-        hold,
-        hard_drop,
-        ..
-    } = config.key_bindings;
+fn settings_rows(config: &AppConfig) -> Vec<SettingRow> {
+    let keys = config.key_bindings;
+    let on_off = |on: bool| if on { "On" } else { "Off" }.to_string();
     SETTINGS_ITEMS
         .iter()
-        .map(|item| match item {
-            SettingItem::Das => format!("{}: {}", item.label(), config.das_ms),
-            SettingItem::Arr => format!("{}: {}", item.label(), config.arr_ms),
-            SettingItem::RefHz => match config.ref_hz {
-                0 => format!("{}: Off (exact ms)", item.label()),
-                hz => format!("{}: {hz} Hz", item.label()),
-            },
-            SettingItem::Dcd => format!("{}: {}", item.label(), config.dcd_ms),
-            SettingItem::SoftDropSpeed => format!("{}: {}", item.label(), config.soft_drop_label()),
-            SettingItem::SoundVolume => format!("{}: {}", item.label(), config.sound_volume),
-            SettingItem::RotationSound => format!(
-                "{}: {}",
-                item.label(),
-                if config.rotation_sound { "On" } else { "Off" }
-            ),
-            SettingItem::Ghost => format!(
-                "{}: {}",
-                item.label(),
-                if config.ghost { "On" } else { "Off" }
-            ),
-            SettingItem::Grid => format!(
-                "{}: {}",
-                item.label(),
-                ["None", "Standard", "Partial", "Vertical", "Full"]
+        .map(|item| {
+            let value = match item {
+                SettingItem::Das => config.das_ms.to_string(),
+                SettingItem::Arr => config.arr_ms.to_string(),
+                SettingItem::RefHz => match config.ref_hz {
+                    0 => "Off (exact ms)".to_string(),
+                    hz => format!("{hz} Hz"),
+                },
+                SettingItem::Dcd => config.dcd_ms.to_string(),
+                SettingItem::SoftDropSpeed => config
+                    .soft_drop_label()
+                    .replace(" (", " ")
+                    .replace(" cells/s)", "/s"),
+                SettingItem::SoundVolume => config.sound_volume.to_string(),
+                SettingItem::RotationSound => on_off(config.rotation_sound),
+                SettingItem::Ghost => on_off(config.ghost),
+                SettingItem::Grid => ["None", "Standard", "Partial", "Vertical", "Full"]
                     [usize::from(config.grid_style.min(4))]
-            ),
-            SettingItem::Effects => format!(
-                "{}: {}",
-                item.label(),
-                ["Off", "Calm", "Full"][usize::from(config.effects.min(2))]
-            ),
-            SettingItem::Shake => format!("{}: {}", item.label(), config.shake_pct),
-            SettingItem::Countdown => format!(
-                "{}: {}",
-                item.label(),
-                if config.countdown { "On" } else { "Off" }
-            ),
-            SettingItem::JstrisProfile => format!("{} (Enter)", item.label()),
-            SettingItem::MoveLeft => format!("{}: {}", item.label(), keycode_label(move_left)),
-            SettingItem::MoveRight => format!("{}: {}", item.label(), keycode_label(move_right)),
-            SettingItem::SoftDrop => format!("{}: {}", item.label(), keycode_label(soft_drop)),
-            SettingItem::RotateLeft => format!("{}: {}", item.label(), keycode_label(rotate_left)),
-            SettingItem::RotateRight => {
-                format!("{}: {}", item.label(), keycode_label(rotate_right))
+                .to_string(),
+                SettingItem::Effects => {
+                    ["Off", "Calm", "Full"][usize::from(config.effects.min(2))].to_string()
+                }
+                SettingItem::Shake => config.shake_pct.to_string(),
+                SettingItem::Countdown => on_off(config.countdown),
+                SettingItem::JstrisProfile => "⏎ reset".to_string(),
+                SettingItem::MoveLeft => keycode_label(keys.move_left),
+                SettingItem::MoveRight => keycode_label(keys.move_right),
+                SettingItem::SoftDrop => keycode_label(keys.soft_drop),
+                SettingItem::RotateLeft => keycode_label(keys.rotate_left),
+                SettingItem::RotateRight => keycode_label(keys.rotate_right),
+                SettingItem::Rotate180 => keycode_label(keys.rotate_180),
+                SettingItem::Hold => keycode_label(keys.hold),
+                SettingItem::HardDrop => keycode_label(keys.hard_drop),
+                SettingItem::Back => String::new(),
+            };
+            SettingRow {
+                group: item.group(),
+                label: item.label(),
+                value,
+                gauge: match item {
+                    SettingItem::SoundVolume => Some(f32::from(config.sound_volume) / 100.0),
+                    SettingItem::Shake => Some(f32::from(config.shake_pct) / 200.0),
+                    _ => None,
+                },
+                adjustable: !item.is_binding()
+                    && !matches!(item, SettingItem::Back | SettingItem::JstrisProfile),
             }
-            SettingItem::Rotate180 => format!("{}: {}", item.label(), keycode_label(rotate_180)),
-            SettingItem::Hold => format!("{}: {}", item.label(), keycode_label(hold)),
-            SettingItem::HardDrop => format!("{}: {}", item.label(), keycode_label(hard_drop)),
-            SettingItem::Back => item.label().to_string(),
         })
         .collect()
-}
-
-fn high_score_lines(scores: &[HighScore]) -> Vec<String> {
-    if scores.is_empty() {
-        return vec!["No scores yet.".to_string()];
-    }
-
-    let mut lines = Vec::with_capacity(scores.len() + 1);
-    lines.push(format!(
-        "{:<3} {:<12} {:>6}  {}",
-        "#", "Name", "Score", "Mode"
-    ));
-    for (idx, score) in scores.iter().enumerate() {
-        let name = truncate_name(&score.name, 12);
-        lines.push(format!(
-            "{:>2}. {:<12} {:>6}  {}",
-            idx + 1,
-            name,
-            score.score,
-            score.mode
-        ));
-    }
-    lines
-}
-
-fn truncate_name(name: &str, max_len: usize) -> String {
-    let mut out = name.trim().to_string();
-    if out.len() > max_len {
-        out.truncate(max_len);
-    }
-    out
 }
 
 fn adjust_setting(config: &mut AppConfig, item: SettingItem, direction: i32) {

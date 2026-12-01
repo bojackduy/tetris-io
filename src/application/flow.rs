@@ -142,6 +142,26 @@ impl SettingItem {
         }
     }
 
+    /// Section of the settings page this item belongs to.
+    pub fn group(self) -> &'static str {
+        match self {
+            SettingItem::Das
+            | SettingItem::Arr
+            | SettingItem::RefHz
+            | SettingItem::Dcd
+            | SettingItem::SoftDropSpeed
+            | SettingItem::JstrisProfile => "HANDLING",
+            SettingItem::SoundVolume | SettingItem::RotationSound => "SOUND",
+            SettingItem::Ghost
+            | SettingItem::Grid
+            | SettingItem::Effects
+            | SettingItem::Shake
+            | SettingItem::Countdown => "LOOK",
+            SettingItem::Back => "",
+            _ => "CONTROLS",
+        }
+    }
+
     pub fn is_binding(self) -> bool {
         matches!(
             self,
@@ -163,6 +183,7 @@ pub const SETTINGS_ITEMS: [SettingItem; 22] = [
     SettingItem::RefHz,
     SettingItem::Dcd,
     SettingItem::SoftDropSpeed,
+    SettingItem::JstrisProfile,
     SettingItem::SoundVolume,
     SettingItem::RotationSound,
     SettingItem::Ghost,
@@ -170,7 +191,6 @@ pub const SETTINGS_ITEMS: [SettingItem; 22] = [
     SettingItem::Effects,
     SettingItem::Shake,
     SettingItem::Countdown,
-    SettingItem::JstrisProfile,
     SettingItem::MoveLeft,
     SettingItem::MoveRight,
     SettingItem::SoftDrop,

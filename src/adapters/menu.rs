@@ -9,8 +9,9 @@ use ratatui::style::{Color, Modifier};
 use ratatui::widgets::Clear;
 
 use crate::adapters::fx::{
-    BIG_TEXT_ROWS, FxLevel, Rgb, WHITE, big_text, big_text_width, ease_out, mix, noise, piece_rgb,
-    put, put_behind, rgb,
+    ACCENT_BLITZ, ACCENT_CHEESE, ACCENT_ENDLESS, ACCENT_HOST, ACCENT_JOIN, ACCENT_QUIT,
+    ACCENT_SCORES, ACCENT_SETTINGS, ACCENT_SPRINT, BIG_TEXT_ROWS, FxLevel, Rgb, WHITE, big_text,
+    big_text_width, ease_out, mix, noise, piece_rgb, put, put_behind, rgb,
 };
 use crate::domain::piece::{Piece, PieceType};
 
@@ -27,63 +28,63 @@ const SLABS: [Slab; 9] = [
         code: "END",
         title: "ENDLESS",
         blurb: "stack until you top out",
-        color: (200, 110, 225),
+        color: ACCENT_ENDLESS,
         group: 0,
     },
     Slab {
         code: "BLZ",
         title: "BLITZ",
         blurb: "score as much as you can before time runs out",
-        color: (240, 185, 45),
+        color: ACCENT_BLITZ,
         group: 0,
     },
     Slab {
         code: "40L",
         title: "40 LINES",
         blurb: "clear the lines as fast as you can",
-        color: (60, 175, 240),
+        color: ACCENT_SPRINT,
         group: 0,
     },
     Slab {
         code: "CHZ",
         title: "CHEESE RACE",
         blurb: "dig through the garbage",
-        color: (245, 135, 45),
+        color: ACCENT_CHEESE,
         group: 0,
     },
     Slab {
         code: "HOST",
         title: "HOST ROOM",
         blurb: "open a room for up to 12 players",
-        color: (245, 95, 150),
+        color: ACCENT_HOST,
         group: 1,
     },
     Slab {
         code: "JOIN",
         title: "JOIN ROOM",
         blurb: "enter a room by address or tunnel URL",
-        color: (240, 85, 100),
+        color: ACCENT_JOIN,
         group: 1,
     },
     Slab {
         code: "TOP",
         title: "HIGH SCORES",
         blurb: "your best runs",
-        color: (115, 205, 85),
+        color: ACCENT_SCORES,
         group: 2,
     },
     Slab {
         code: "CFG",
         title: "SETTINGS",
         blurb: "handling, keys, sound and effects",
-        color: (95, 140, 245),
+        color: ACCENT_SETTINGS,
         group: 2,
     },
     Slab {
         code: "BYE",
         title: "QUIT",
         blurb: "leave the game",
-        color: (160, 160, 172),
+        color: ACCENT_QUIT,
         group: 2,
     },
 ];
@@ -145,7 +146,7 @@ fn item_value(item: &str) -> Option<&str> {
         .then_some(last)
 }
 
-fn fill(buf: &mut Buffer, rect: Rect, bg: Rgb) {
+pub(crate) fn fill(buf: &mut Buffer, rect: Rect, bg: Rgb) {
     let rect = rect.intersection(buf.area);
     for y in rect.top()..rect.bottom() {
         for x in rect.left()..rect.right() {
@@ -157,7 +158,7 @@ fn fill(buf: &mut Buffer, rect: Rect, bg: Rgb) {
 }
 
 /// Text clipped to `clip`'s columns, keeping whatever background is there.
-fn text(buf: &mut Buffer, clip: Rect, x: i32, y: i32, s: &str, fg: Rgb, bold: bool) {
+pub(crate) fn text(buf: &mut Buffer, clip: Rect, x: i32, y: i32, s: &str, fg: Rgb, bold: bool) {
     for (i, ch) in s.chars().enumerate() {
         let col = x + i as i32;
         if col < i32::from(clip.left()) || col >= i32::from(clip.right()) || y < 0 {
@@ -176,7 +177,7 @@ fn text(buf: &mut Buffer, clip: Rect, x: i32, y: i32, s: &str, fg: Rgb, bold: bo
 }
 
 /// Dim tetrominoes falling through whatever space the menu leaves empty.
-fn drifting_pieces(buf: &mut Buffer, area: Rect, secs: f64) {
+pub(crate) fn drifting_pieces(buf: &mut Buffer, area: Rect, secs: f64) {
     const COUNT: u64 = 12;
     let drawn = buf.clone();
     // Free means blank with room to breathe, so pieces never touch text.

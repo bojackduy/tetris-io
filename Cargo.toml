@@ -8,6 +8,8 @@ repository = "https://github.com/bojackduy/tetris-io"
 authors = ["Duyyy123"]
 keywords = ["tetris", "terminal", "tui", "ratatui", "game"]
 categories = ["games", "command-line-interface"]
+# Recordings are for the repository; they would triple the size of the crate.
+exclude = ["docs/media/"]
 
 [dependencies]
 ratatui = { version = "0.30.2", default-features = false, features = [
