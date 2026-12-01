@@ -35,7 +35,7 @@ fn main() {
             ("menu music", MusicScene::Menu),
             ("game music, calm", MusicScene::Game { tension: 0.0 }),
             (
-                "game music, full pressure (15% faster)",
+                "game music, full pressure (10% faster)",
                 MusicScene::Game { tension: 1.0 },
             ),
         ] {

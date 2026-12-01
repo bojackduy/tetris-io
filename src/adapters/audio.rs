@@ -229,12 +229,12 @@ impl Music {
         self.volume = u8::MAX;
     }
 
-    /// Up to 15% faster under pressure, in steps of 3% so it does not wobble.
+    /// Up to 10% faster under pressure, in steps of 2% so it does not wobble.
     fn set_tension(&mut self, tension: f32) {
         let step = (tension.clamp(0.0, 1.0) * 5.0).round() as u32;
         if step != self.speed_step {
             self.speed_step = step;
-            self.player.set_speed(1.0 + 0.03 * step as f32);
+            self.player.set_speed(1.0 + 0.02 * step as f32);
         }
     }
 
@@ -565,13 +565,13 @@ mod tests {
         assert!((music.player.speed() - 1.0).abs() < 1e-6);
         music.set_tension(1.0);
         assert!(
-            (music.player.speed() - 1.15).abs() < 1e-6,
+            (music.player.speed() - 1.10).abs() < 1e-6,
             "{}",
             music.player.speed()
         );
         music.set_tension(0.5);
         assert!(
-            (music.player.speed() - 1.09).abs() < 1e-6,
+            (music.player.speed() - 1.06).abs() < 1e-6,
             "{}",
             music.player.speed()
         );

@@ -103,12 +103,15 @@ pub fn menu_loop() -> Vec<f32> {
     mix
 }
 
-/// The built-in in-game music: an original 8-bar loop at 152 bpm in E minor
-/// (Em C D B | Em C Am B), about 12.6 seconds. Four-on-the-floor kick, snare
+/// Tempo of the in-game music. 152 was tried first and felt too rushed.
+pub const BATTLE_BPM: f32 = 126.0;
+
+/// The built-in in-game music: an original 8-bar loop at [`BATTLE_BPM`] in E minor
+/// (Em C D B | Em C Am B), about 15 seconds. Four-on-the-floor kick, snare
 /// on 2 and 4, eighth-note hats, a pumping bass and a staccato lead: made to
 /// feel hurried.
 pub fn battle_loop() -> Vec<f32> {
-    const BPM: f32 = 152.0;
+    const BPM: f32 = BATTLE_BPM;
     let rate = SAMPLE_RATE as f32;
     let beat = 60.0 / BPM;
     let bars = 8;
@@ -213,7 +216,7 @@ mod tests {
     #[test]
     fn the_battle_loop_is_eight_fast_bars() {
         let samples = battle_loop();
-        assert!((seconds(&samples) - 8.0 * 4.0 * 60.0 / 152.0).abs() < 0.01);
+        assert!((seconds(&samples) - 8.0 * 4.0 * 60.0 / BATTLE_BPM).abs() < 0.01);
         assert!(samples.iter().all(|s| s.is_finite() && s.abs() <= 0.3401));
     }
 

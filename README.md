@@ -65,8 +65,8 @@ highlight ticks and opening a page chimes, at the Sound volume from Settings.
 
 ## Music
 
-Two original built-in loops: a calm one on the menus and a fast one (152 bpm) during a
-game, solo or multiplayer. The game music speeds up by as much as 15% as your stack climbs
+Two original built-in loops: a calm one on the menus and a driving one (126 bpm) during a
+game, solo or multiplayer. The game music speeds up by as much as 10% as your stack climbs
 past 8 rows or garbage is waiting, and starts over with each game. Settings → Menu music
 and Game music set the volumes (0 turns one off).
 
