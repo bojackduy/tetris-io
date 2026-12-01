@@ -16,6 +16,8 @@ cargo install tetris-io                  # or build it with Rust
 Or download a binary for macOS, Linux or Windows from the
 [releases page](https://github.com/bojackduy/tetris-io/releases/latest).
 
+`tetris-io --version` prints the installed version.
+
 It plays best in a terminal that reports key releases: Ghostty, kitty, or WezTerm with the
 kitty keyboard protocol on. Other terminals fall back to the system key repeat.
 
