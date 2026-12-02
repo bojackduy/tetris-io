@@ -8,9 +8,9 @@ which is Jstris's own start delay (see below).
 | --- | --- | --- |
 | ![combo](media/combo.gif) | ![solo](media/solo.gif) | ![versus](media/versus.gif) |
 
-| Menu | Pages |
-| --- | --- |
-| ![menu](media/menu.gif) | ![pages](media/pages.gif) |
+| Menu | Pages | A room with bots |
+| --- | --- | --- |
+| ![menu](media/menu.gif) | ![pages](media/pages.gif) | ![bots](media/bots.gif) |
 
 `cargo run --release --example fx_demo` plays the in-game effects on a scripted board
 (add `calm` or `off` to compare levels).
@@ -83,6 +83,20 @@ Fades step through three or four shades instead of changing every frame, sparks 
 cells keep their colour from one frame to the next. Movement is by whole character
 cells, which is coarser than a pixel-based game.
 
+## Sound and music
+
+| When | What you hear |
+| --- | --- |
+| The highlight moves in a menu | A soft tick |
+| A page opens or closes | A two-note chime |
+| Menu pages | The menu music, an original 8-bar loop at 112 bpm |
+| A game, solo or multiplayer | The game music, an original loop at 126 bpm. It starts over with each game and is silent on pause and result screens |
+| The stack passes 8 rows, or garbage is waiting | The game music speeds up in steps of 2%, to 10% at most (18 rows, or 8 waiting lines) |
+
+Sound, menu music and game music each have a volume in Settings; 0 turns one off. Files in
+`~/.config/tetris-io/music/` (menus) and `~/.config/tetris-io/music/game/` (games) replace
+the built-in music.
+
 ## READY / GO
 
 From Jstris `Game.startReadyGo`: READY, GO after 900 ms, play after 1800 ms. The
@@ -99,12 +113,14 @@ opens and, for game modes, on the clock and mode tag during play.
 | Screen | What it shows |
 | --- | --- |
 | Menu | Slabs grouped SOLO / MULTI / MORE; the selected one opens to three rows with a description that types itself |
-| Settings | Two columns (handling, sound, look on the left; keys on the right), bars for volume and shake, the selected value between arrows |
+| Settings | Two columns (handling, sound, look on the left; keys on the right), bars for the three volumes and shake, the selected value between arrows |
 | High scores | Gold, silver and bronze rows; scores count up |
+| Name popup | Before hosting or joining: a field for the name others will see, over the menu. `Enter` waits until it is not empty |
 | Join | An address field, the error if any, and example addresses |
-| Lobby | Players in their colours with host star and wins; how to invite (LAN address, tunnel command); a status line that says what happens next |
+| Version popup | Over the join page when the room runs another version: which version it runs and the commands that update yours |
+| Lobby | Players in their colours with host star and wins; how to invite (LAN address, tunnel command); a status line that says what happens next. The host's footer shows the bot keys: `B` add, `←` `→` speed, `X` remove |
 | Save score | The score in block digits and the name field |
-| Game | A heavy board frame, HOLD / NEXT tabs, the clock in the mode's colour |
+| Game | A heavy board frame, HOLD / NEXT tabs, the clock in the mode's colour; the footer names the restart key you bound |
 | Pause, game over, round results | The dimmed game behind a panel with a coloured title bar |
 
 With Effects on Full, page rows slide in and the header wipes in; on wide terminals dim

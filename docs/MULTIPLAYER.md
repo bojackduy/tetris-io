@@ -6,18 +6,21 @@ below are function names in the shipped `game.js` (`?id=d3c4920197a642c1286d`, r
 2026-12-01 after deobfuscation); the Jstris server is closed, so only what the client
 shows could be checked.
 
+![Naming yourself, adding two bots in the lobby and starting a round](media/bots.gif)
+
 ## Playing
 
-1. **Host:** `Host Multiplayer` opens a room on local port 7878 (another free port if it
-   is taken) and puts you in the lobby. The lobby shows the LAN address to share.
-2. **Join:** `Join Multiplayer`, then type the address:
+Host Room and Join Room both ask for your name first. There is no default name: the field
+starts with the one you used last time, and `Enter` waits until it is not empty.
+
+1. **Host:** `Host Room` opens a room on local port 7878 (another free port if it is
+   taken) and puts you in the lobby. The lobby shows the LAN address to share.
+2. **Join:** `Join Room`, then type the address:
    - `192.168.1.6:7878` for the same network;
    - an `http://` or `https://` URL when the host publishes the port through an HTTP
      tunnel, e.g. the URL printed by `ngrok http 7878` or
      `cloudflared tunnel --url http://localhost:7878`;
    - `ws://` / `wss://` URLs and a bare tunnel hostname (`abc.ngrok-free.app`) also work.
-   Hosting and joining both ask for your name first. There is no default name: the
-   field starts with the one you used last time, and `Enter` waits until it is not empty.
 3. **Lobby:** `N` renames you (kept for next time), the host presses `Enter` to start a
    round, `Esc` leaves. The host leaving closes the room.
    The host can fill places with computer players: `B` adds a bot, `←` `→` pick its level
@@ -133,7 +136,9 @@ fit is summarised as `+N more`.
 1. Only the "targets" distribution mode; no divide, toAll, toMost, toSelf, random, roulette.
 2. Line attack and combo attack are added together before sending (byte 3 is 0) and
    arrive as one block. How Jstris's server splits them is not visible to a client.
-3. No chat, teams, spectator switch, replays, bots or live replay streaming
+3. No chat, teams, spectator switch, replays or live replay streaming
    (`transmitMode` 1 and 2); boards travel as snapshots only.
-4. Garbage messiness other than 0, wide gaps, inverted and solid attacks are not implemented.
-5. Boards are reported by each player's own game, so the room cannot detect cheating.
+4. The bots are this game's own (`src/application/bot.rs`), not the ones Jstris offers
+   (MisaMino, Real_Block, jez_Block). They do not T-spin.
+5. Garbage messiness other than 0, wide gaps, inverted and solid attacks are not implemented.
+6. Boards are reported by each player's own game, so the room cannot detect cheating.

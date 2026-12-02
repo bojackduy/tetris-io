@@ -296,12 +296,13 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
                 <li><strong>Same network:</strong> friends type the address on your screen, such as <kbd>192.168.1.6:7878</kbd>.</li>
                 <li><strong>Over the internet:</strong> run a tunnel, for example <kbd>ngrok http 7878</kbd>, and share the URL it prints.</li>
                 <li><strong>Jstris garbage rules:</strong> attacks wait 500 ms, your clears cancel them first, and the last player standing wins.</li>
+                <li><strong>Bots:</strong> nobody around? Press <kbd>B</kbd> in the lobby to add a computer player, at one of four speeds.</li>
               </ul>
               <figure>
                 <div class="screen">
-                  <img src="media/versus.gif" width="860" height="490" loading="lazy" alt="A multiplayer round of tetris-io: the player's board next to an opponent's board, a quad sends four lines and the round ends on a results table.">
+                  <img src="media/bots.gif" width="860" height="490" loading="lazy" alt="Hosting a tetris-io room: typing a name, adding two bots in the lobby, then the round starts with the bots' boards beside the player's.">
                 </div>
-                <figcaption>Hosting a room and playing a round. Opponents' boards sit beside yours, with the one you are attacking marked.</figcaption>
+                <figcaption>Naming yourself, adding two bots and starting a round. Opponents' boards sit beside yours, with the one you are attacking marked.</figcaption>
               </figure>
             </div>
           </details>
@@ -334,9 +335,10 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
             </div>
           </details>
           <details class="slab" name="menu" style="--c:#5f8cf5">
-            <summary data-say="keys, sound and effects"><span class="code" data-code="CFG">CFG</span><span class="name">SETTINGS<small>keys, sound and effects</small></span></summary>
+            <summary data-say="keys, sound, music and effects"><span class="code" data-code="CFG">CFG</span><span class="name">SETTINGS<small>keys, sound, music and effects</small></span></summary>
             <div class="body">
-              <p>Every key can be rebound, and settings save as you change them.</p>
+              <p>Every game key can be rebound, and settings save as you change them. In menus
+              <kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd> work as the arrow keys.</p>
               <table>
                 <tr><th>Key</th><th>Does</th></tr>
                 <tr><td>← →</td><td>move</td></tr>
@@ -351,6 +353,8 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
               <p>Effects come in three levels. <strong>Full</strong> has the combo counter, a board
               frame that catches fire, sparks and short shakes for big clears. <strong>Calm</strong>
               keeps the colours and holds everything still. <strong>Off</strong> draws nothing extra.</p>
+              <p>There is music on the menus and faster music in a game, which speeds up as your stack
+              climbs. Each has its own volume, and you can drop in your own music files instead.</p>
             </div>
           </details>
           <details class="slab" name="menu" style="--c:#a0a0ac">

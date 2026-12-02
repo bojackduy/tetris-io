@@ -16,10 +16,11 @@ It distinguishes evidence from implementation choices and unresolved behavior.
 No item may be called an exact match until its reference behavior and terminal
 behavior have both been exercised with equivalent inputs.
 
-The browser's online rooms, accounts, leaderboards, maps, bots, alternate
-rotation systems, and custom modes are also part of the full Jstris site.
-Those features have not been reproduced. Existing TCP multiplayer is not a
-Jstris server client and must not be described as equivalent.
+The browser's accounts, leaderboards, maps, alternate rotation systems, and
+custom modes are also part of the full Jstris site and have not been
+reproduced. Multiplayer rooms follow Jstris's live protocol and garbage rules
+but talk to this game's own room server, never to Jstris's (see
+`docs/MULTIPLAYER.md`). The bots are this game's own, not Jstris's.
 
 ## 2. Evidence terminology
 
@@ -325,7 +326,7 @@ Verified and implemented from those scripts:
 
 1. **Press-only terminals:** without Kitty/CSI-u key-release reporting, terminals cannot distinguish a tap from a hold; the game uses OS repeat and displays a `LEGACY INPUT` warning instead of fabricating holds.
 2. **Non-Rainforest `se0` cues:** `Start`, optional `Rotate`, and `PerfectClear` use original synthesized chimes rather than unverified-license `se0` assets.
-3. **Site-only features:** accounts, replays, bots, custom maps, and alternate rotation systems are outside this terminal game's scope. Multiplayer rooms follow Jstris's live protocol and garbage rules; see `docs/MULTIPLAYER.md` for what matches and what does not.
+3. **Site-only features:** accounts, replays, custom maps, and alternate rotation systems are outside this terminal game's scope. Jstris's bots (MisaMino, Real_Block, jez_Block) are not included; the game has its own. Multiplayer rooms follow Jstris's live protocol and garbage rules; see `docs/MULTIPLAYER.md` for what matches and what does not.
 4. **Opposite-direction resume:** with Jstris `DAScancel` on, a direction still held when the other is released restarts a full DAS; the app resumes it after DCD.
 5. **Soft drop at high refresh rates:** Jstris "Fast" moves 2 rows per animation frame (120 rows/s at 60 Hz, 288 at 144 Hz); the app uses a fixed 120 rows/s.
 
@@ -344,6 +345,26 @@ moving at most one cell when `now - ARRtime >= ARR`. ARR is therefore rounded up
 frames: 10 ms becomes 13.9 ms at 144 Hz and 16.7 ms at 60 or 120 Hz. `InputConfig::frame_hz`
 (setting "Jstris screen", default 60 Hz, 0 = exact millisecond timers) reproduces this. App
 figures come from `--trace` on the release binary driven through a PTY.
+
+### Feel on a real terminal (2026-12-01 and 12-02)
+
+A player reported that auto-repeat seemed to start later than in Jstris and that the piece
+slid on after the key was released. What was measured, on macOS with WezTerm and herdr:
+
+| Check | Result |
+| --- | --- |
+| Moves after a key release, in the player's own 232 recorded holds (`--trace`) | 0 |
+| Key down to first repeat, release build, the player's settings (DAS 133, ARR 10, 144 Hz) | 143-150 ms, then 13.9 ms per cell (Jstris: 145-152 ms, 13.9 ms) |
+| Key press to the frame leaving the game | 1.5 ms; 3.1 ms through herdr (worst 6.7 ms) |
+| Hold length the game sees minus hold length sent, 40 holds of 60-200 ms | within 1.3 ms, directly and through herdr |
+| The player's taps, terminal against browser (`scripts/keytest.py`, 60 each) | 55.7 ms against 58.3 ms; the player's own rounds varied by 34 ms, so only a delay above about 13 ms is ruled out |
+| Browser frame time | 7 ms (144 Hz), the same rate as the game's "Jstris screen" setting |
+
+So the rules and the key path hold a press at its true length, and the speed matches. What
+could not be measured from inside the game is how late the terminal draws a frame; at
+13.9 ms per cell, every 14 ms of drawing delay shows the piece one cell behind. That is
+the remaining explanation, not a proven one. Lowering DAS by 10 to 20 ms compensates the
+late start; nothing compensates the slide after release except a faster terminal.
 
 ## 7. Completion gate
 

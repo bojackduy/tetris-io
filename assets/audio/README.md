@@ -1,4 +1,4 @@
-# Gameplay sound assets
+# Sound and music
 
 ## Rainforest samples
 
@@ -65,18 +65,31 @@ replica. The runtime decides whether to emit start/rotation/movement cues and
 must emit action cues only for successful actions. The inspected browser used
 volume 60%, start enabled, and rotation disabled.
 
+## Music
+
+The menu music and the game music are original. They are not files: `src/adapters/tunes.rs`
+composes them from sine tones, noise and simple envelopes when the game starts, so they
+fall under this repository's AGPL-3.0-or-later license like the rest of the code.
+
+No third-party music ships with the game. A player can put their own `.mp3`, `.ogg` or
+`.wav` files in `~/.config/tetris-io/music/` (menus) and `~/.config/tetris-io/music/game/`
+(games); the game plays them from there and never copies or redistributes them.
+
 ## Verification
 
-Device-free decoder, cue bounds, mute, gain-clamp, and disabled-output tests:
+Device-free decoder, cue bounds, mute, gain-clamp, disabled-output and music tests:
 
 ```sh
-cargo test --example audio_check
+cargo test --lib audio
+cargo test --lib tunes
 ```
 
-Brief real-device check (30% volume, approximately 1.3 seconds):
+Brief real-device check (30% volume, approximately 1.3 seconds); add `music` to also hear
+six seconds each of the menu music and the game music, calm and under full pressure:
 
 ```sh
-cargo run --example audio_check
+cargo run --release --example audio_check
+cargo run --release --example audio_check -- music
 ```
 
 The check reports whether a default output device opened. It cannot prove what
