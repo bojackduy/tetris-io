@@ -888,6 +888,7 @@ fn practice_browser_shows_search_categories_and_details_and_never_panics() {
                 category: info.category.label(),
                 label: info.label,
                 goal_tag: info.goal_tag,
+                forms_tag: info.pack.form_summary(),
                 blurb: info.blurb,
             })
             .collect()

@@ -6,8 +6,9 @@
 //! comes back until solved; after two misses (or on `H`), the solution is
 //! outlined step by step in the field.
 
-mod blueprints;
+mod blueprint;
 mod drills;
+mod packs;
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -649,6 +650,32 @@ impl Pack {
 
     pub fn category(self) -> Category {
         self.info().category
+    }
+
+    /// Human-readable count of authored forms vs procedural generator, shown
+    /// in the Practice browser detail card.
+    pub fn form_summary(self) -> String {
+        match self {
+            Pack::Mixed | Pack::PracticalOpeners => "Mixed".to_string(),
+            Pack::TSpinDouble
+            | Pack::TSpinTriple
+            | Pack::TSpinBasics
+            | Pack::Kicks
+            | Pack::JKicks
+            | Pack::LKicks
+            | Pack::SKicks
+            | Pack::ZKicks
+            | Pack::IKicks
+            | Pack::PerfectClear
+            | Pack::FourWide
+            | Pack::FourWide6
+            | Pack::Finesse
+            | Pack::SituationalFinesse => "Procedural".to_string(),
+            other => match packs::form_count(other) {
+                1 => "1 form".to_string(),
+                n => format!("{n} forms"),
+            },
+        }
     }
 }
 

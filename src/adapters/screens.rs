@@ -1262,11 +1262,12 @@ pub fn render_version_gap(frame: &mut Frame, host_newer: bool, host_app: Option<
 
 // ------------------------------------------------------------- practice menu
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct PracticeRow<'a> {
     pub category: &'static str,
     pub label: &'a str,
     pub goal_tag: &'a str,
+    pub forms_tag: String,
     pub blurb: &'a str,
 }
 
@@ -1478,7 +1479,8 @@ pub fn render_practice_menu(frame: &mut Frame, view: &PracticeMenuView, anim: Sc
         put_line(buf, &mut cy, row.label, WHITE, true);
         cy = cy.saturating_add(1);
         put_line(buf, &mut cy, "GOAL", DIM, false);
-        put_line(buf, &mut cy, row.goal_tag, GOLD, true);
+        let goal_line = format!("{}  ·  {}", row.goal_tag, row.forms_tag);
+        put_line(buf, &mut cy, &goal_line, GOLD, true);
         cy = cy.saturating_add(1);
         let wrap_w = usize::from(rw.saturating_sub(4)).max(10);
         for line in wrap_words(row.blurb, wrap_w) {

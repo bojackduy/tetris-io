@@ -1229,6 +1229,7 @@ pub fn run() -> io::Result<()> {
                             category: info.category.label(),
                             label: info.label,
                             goal_tag: info.goal_tag,
+                            forms_tag: info.pack.form_summary(),
                             blurb: info.blurb,
                         })
                         .collect();

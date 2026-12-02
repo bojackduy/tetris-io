@@ -10,7 +10,7 @@ use crate::domain::piece::{Piece, PieceType, Rotation};
 use crate::domain::reach::{Route, play, routes};
 use crate::domain::state::{GameState, Spin};
 
-use super::blueprints;
+use super::packs;
 use super::{CATALOG, Category, Drill, Goal, Pack};
 
 const WIDTH: i32 = BOARD_WIDTH as i32;
@@ -60,7 +60,7 @@ pub fn generate(pack: Pack, rng: &mut StdRng) -> Drill {
             Pack::FourWide6 => four_wide(6, Pack::FourWide6, rng),
             Pack::Finesse => finesse(false, rng),
             Pack::SituationalFinesse => finesse(true, rng),
-            other => blueprints::for_pack(other, rng),
+            other => packs::for_pack(other, rng),
         };
         if let Some(mut drill) = drill {
             // Blueprints apply their own hold swap; procedural drills swap here.
