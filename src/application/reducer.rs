@@ -1,7 +1,8 @@
 use super::flow::{
-    GameMode, MENU_BLITZ, MENU_CHEESE, MENU_FORTY_LINES, MENU_HOST, MENU_ITEMS, MENU_JOIN,
-    MENU_NEW_GAME, MENU_SCORES, MENU_SETTINGS, adjust_blitz_duration, adjust_cheese_target,
-    adjust_forty_lines_target, move_selection,
+    CHEESE_MAX_TARGET, CHEESE_MIN_TARGET, FORTY_LINES_MAX_TARGET, FORTY_LINES_MIN_TARGET, GameMode,
+    MENU_BLITZ, MENU_CHEESE, MENU_FORTY_LINES, MENU_HOST, MENU_ITEMS, MENU_JOIN, MENU_NEW_GAME,
+    MENU_SCORES, MENU_SETTINGS, adjust_blitz_duration, adjust_cheese_target,
+    adjust_forty_lines_target, move_selection, parse_blitz_entry, parse_lines_entry,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +91,82 @@ pub enum JoinInputIntent {
     None,
     BackToMenu,
     Connect,
+}
+
+/// Longest number that can be typed onto a menu entry (`10:00`).
+const MENU_NUMBER_CHARS: usize = 5;
+
+/// Typing a number onto a menu entry that has one (Blitz, 40 Lines, Cheese
+/// Race): digits start it, Enter sets it, Esc drops it. Returns true when the
+/// key was used here and must not reach the menu itself.
+pub fn reduce_menu_number(
+    selected: usize,
+    key: UiKey,
+    typed: &mut Option<String>,
+    blitz_duration_secs: &mut u64,
+    forty_lines_target: &mut u32,
+    cheese_target: &mut u32,
+) -> bool {
+    if !matches!(selected, MENU_BLITZ | MENU_FORTY_LINES | MENU_CHEESE) {
+        *typed = None;
+        return false;
+    }
+    match key {
+        UiKey::Char(c) if c.is_ascii_digit() || (c == ':' && selected == MENU_BLITZ) => {
+            let text = typed.get_or_insert_with(String::new);
+            let fits = text.chars().count() < MENU_NUMBER_CHARS;
+            let second_colon = c == ':' && (text.contains(':') || text.is_empty());
+            if fits && !second_colon {
+                text.push(c);
+            }
+            true
+        }
+        UiKey::Backspace if typed.is_some() => {
+            if let Some(text) = typed.as_mut() {
+                text.pop();
+                if text.is_empty() {
+                    *typed = None;
+                }
+            }
+            true
+        }
+        UiKey::Enter if typed.is_some() => {
+            let text = typed.take().unwrap_or_default();
+            match selected {
+                MENU_BLITZ => {
+                    if let Some(secs) = parse_blitz_entry(&text) {
+                        *blitz_duration_secs = secs;
+                    }
+                }
+                MENU_FORTY_LINES => {
+                    if let Some(lines) =
+                        parse_lines_entry(&text, FORTY_LINES_MIN_TARGET, FORTY_LINES_MAX_TARGET)
+                    {
+                        *forty_lines_target = lines;
+                    }
+                }
+                _ => {
+                    if let Some(lines) =
+                        parse_lines_entry(&text, CHEESE_MIN_TARGET, CHEESE_MAX_TARGET)
+                    {
+                        *cheese_target = lines;
+                    }
+                }
+            }
+            true
+        }
+        UiKey::Esc if typed.is_some() => {
+            *typed = None;
+            true
+        }
+        // A stray letter must not quit the game or lose the number.
+        UiKey::Char(_) if typed.is_some() => true,
+        _ => {
+            // Arrows and the like end the typing and do what they always do.
+            *typed = None;
+            false
+        }
+    }
 }
 
 pub fn reduce_menu_input(
@@ -325,6 +402,87 @@ mod tests {
         BLITZ_DEFAULT_SECS, CHEESE_DEFAULT_TARGET, FORTY_LINES_DEFAULT_TARGET, SettingItem,
     };
     use super::*;
+
+    fn type_onto(selected: usize, keys: &str) -> (Option<String>, u64, u32, u32, Vec<bool>) {
+        let (mut typed, mut blitz, mut forty, mut cheese) = (None, 120, 40, 10);
+        let used = keys
+            .chars()
+            .map(|c| {
+                let key = match c {
+                    '\n' => UiKey::Enter,
+                    '<' => UiKey::Backspace,
+                    '!' => UiKey::Esc,
+                    '^' => UiKey::Up,
+                    other => UiKey::Char(other),
+                };
+                reduce_menu_number(
+                    selected,
+                    key,
+                    &mut typed,
+                    &mut blitz,
+                    &mut forty,
+                    &mut cheese,
+                )
+            })
+            .collect();
+        (typed, blitz, forty, cheese, used)
+    }
+
+    #[test]
+    fn a_number_typed_on_a_mode_sets_it_on_enter_and_stays_in_range() {
+        assert_eq!(type_onto(MENU_CHEESE, "100\n").3, 100);
+        assert_eq!(type_onto(MENU_CHEESE, "5\n").3, 10, "below the minimum");
+        assert_eq!(
+            type_onto(MENU_CHEESE, "99999\n").3,
+            1000,
+            "above the maximum"
+        );
+        assert_eq!(type_onto(MENU_FORTY_LINES, "150\n").2, 150);
+        assert_eq!(type_onto(MENU_BLITZ, "90\n").1, 90, "seconds");
+        assert_eq!(
+            type_onto(MENU_BLITZ, "5\n").1,
+            300,
+            "up to 10 means minutes"
+        );
+        assert_eq!(type_onto(MENU_BLITZ, "1:30\n").1, 90);
+        assert_eq!(
+            type_onto(MENU_BLITZ, "45:00\n").1,
+            600,
+            "capped at ten minutes"
+        );
+    }
+
+    #[test]
+    fn typing_can_be_corrected_or_dropped_and_other_keys_pass_through() {
+        let (typed, _, _, cheese, used) = type_onto(MENU_CHEESE, "12<5");
+        assert_eq!(
+            (typed.as_deref(), cheese),
+            (Some("15"), 10),
+            "nothing is set before Enter"
+        );
+        assert!(used.iter().all(|u| *u));
+        let (typed, _, _, cheese, used) = type_onto(MENU_CHEESE, "77!");
+        assert_eq!(
+            (typed, cheese, used[2]),
+            (None, 10, true),
+            "Esc drops it and is not a quit"
+        );
+        let (typed, _, _, cheese, used) = type_onto(MENU_CHEESE, "77^");
+        assert_eq!(
+            (typed, cheese, used[2]),
+            (None, 10, false),
+            "an arrow ends typing and still moves"
+        );
+        // Entries without a number ignore digits; Enter with nothing typed still plays.
+        assert_eq!(type_onto(MENU_HOST, "5").4, [false]);
+        assert_eq!(type_onto(MENU_CHEESE, "\n").4, [false]);
+        // A stray letter while typing is ignored: `q` does not quit, the number stays.
+        let (typed, _, _, _, used) = type_onto(MENU_CHEESE, "12q");
+        assert_eq!((typed.as_deref(), used[2]), (Some("12"), true));
+        // Only Blitz takes a colon, and only one.
+        assert_eq!(type_onto(MENU_CHEESE, "1:2").0.as_deref(), Some("12"));
+        assert_eq!(type_onto(MENU_BLITZ, "1:2:3").0.as_deref(), Some("1:23"));
+    }
 
     #[test]
     fn vim_nav_maps_hjkl_to_arrows_and_leaves_everything_else() {

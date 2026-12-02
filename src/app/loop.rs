@@ -43,15 +43,15 @@ use crate::app::storage::{HighScore, Storage};
 use crate::app::versus::{NetGame, NetRoom, RoomEvent};
 use crate::application::flow::{
     GAME_OVER_ITEMS, GameMode, MENU_HOST, MENU_JOIN, NET_OVER_ITEMS, PAUSE_ITEMS, SETTINGS_ITEMS,
-    Screen, SettingItem, clamp_u64, menu_items,
+    Screen, SettingItem, clamp_u64, menu_items, menu_items_typing,
 };
 use crate::application::gameplay::{SinglePlayerStep, advance_single_player, frame_dt_ms};
 use crate::application::model::AppState;
 use crate::application::reducer::{
     GameOverIntent, JoinInputIntent, MenuIntent, NameEntryIntent, NetOverIntent, PauseIntent,
     SettingsIntent, UiKey, reduce_game_over_input, reduce_join_input, reduce_menu_input,
-    reduce_name_entry_input, reduce_net_over_input, reduce_paused_input, reduce_settings_input,
-    reduce_simple_back_input,
+    reduce_menu_number, reduce_name_entry_input, reduce_net_over_input, reduce_paused_input,
+    reduce_settings_input, reduce_simple_back_input,
 };
 use crate::application::service::{build_pending_score, resolve_player_name};
 use crate::application::session::GameSessionState;
@@ -372,6 +372,7 @@ pub fn run() -> io::Result<()> {
                 blitz_duration_secs,
                 forty_lines_target,
                 cheese_target,
+                menu_number,
                 exit,
             } = state;
             match screen {
@@ -415,6 +416,17 @@ pub fn run() -> io::Result<()> {
                 Screen::Menu { selected } => {
                     if let CrosstermEvent::Key(key) = ev {
                         if !is_press_or_repeat(key.kind) {
+                            continue;
+                        }
+                        // A number typed onto Blitz, 40 Lines or Cheese Race.
+                        if reduce_menu_number(
+                            *selected,
+                            to_ui_key(key.code),
+                            menu_number,
+                            blitz_duration_secs,
+                            forty_lines_target,
+                            cheese_target,
+                        ) {
                             continue;
                         }
                         let intent = reduce_menu_input(
@@ -853,8 +865,12 @@ pub fn run() -> io::Result<()> {
                 }
                 SinglePlayerStep::Ended => {
                     dirty = true;
+                    let won = app.session.time_up
+                        || !app.session.state.game_over
+                        || (matches!(app.session.mode, GameMode::Cheese { .. })
+                            && app.session.state.garbage_remaining == 0);
                     audio.play(
-                        if app.session.time_up || !app.session.state.game_over {
+                        if won {
                             SoundCue::PerfectClear
                         } else {
                             SoundCue::GameOver
@@ -862,10 +878,6 @@ pub fn run() -> io::Result<()> {
                         app.config.sound_volume,
                     );
                     app.session.input.clear_motion();
-                    let won = app.session.time_up
-                        || !app.session.state.game_over
-                        || (matches!(app.session.mode, GameMode::Cheese { .. })
-                            && app.session.state.garbage_remaining == 0);
                     app.session.fx.finish(won, now);
                     if app.session.fx.finish_secs() > 0.0 {
                         app.ending = Some(now);
@@ -1025,10 +1037,12 @@ pub fn run() -> io::Result<()> {
         let completed = terminal.draw(|f| {
             match app.screen {
                 Screen::Menu { selected } => {
-                    let items = menu_items(
+                    let items = menu_items_typing(
                         app.blitz_duration_secs,
                         app.forty_lines_target,
                         app.cheese_target,
+                        selected,
+                        app.menu_number.as_deref(),
                     );
                     menu_slab = render_menu(
                         f,

@@ -142,8 +142,12 @@ impl MenuAnim {
 /// Splits "Blitz     2:00" into the label and its adjustable value.
 fn item_value(item: &str) -> Option<&str> {
     let last = item.split_whitespace().last()?;
-    (item.split_whitespace().count() >= 2 && last.chars().all(|c| c.is_ascii_digit() || c == ':'))
-        .then_some(last)
+    // A trailing `_` marks a value that is being typed.
+    let digits = last.strip_suffix('_').unwrap_or(last);
+    (item.split_whitespace().count() >= 2
+        && digits.chars().all(|c| c.is_ascii_digit() || c == ':')
+        && (!digits.is_empty() || last.ends_with('_')))
+    .then_some(last)
 }
 
 pub(crate) fn fill(buf: &mut Buffer, rect: Rect, bg: Rgb) {
@@ -459,7 +463,10 @@ fn draw_slab(
     let blurb: String = slab.blurb.chars().take(shown).collect();
     text(buf, rect, tx, y + 1, &blurb, ink, false);
     let hint = match value {
-        Some(value) => format!("◂ {value} ▸   ⏎ play"),
+        Some(value) => match value.strip_suffix('_') {
+            Some(typed) => format!("▸ {typed}▌   ⏎ set  Esc cancel"),
+            None => format!("◂ {value} ▸   ⏎ play   or type a number"),
+        },
         None => "⏎ select".to_string(),
     };
     text(

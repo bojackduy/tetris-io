@@ -394,6 +394,7 @@ fn lock_piece(state: &mut GameState, events: &mut Vec<Event>) {
             record.garbage_rows = rows;
         }
     }
+    state.cheese_after_lock(cleared > 0);
 
     state.pieces_placed = state.pieces_placed.saturating_add(1);
 
@@ -1656,11 +1657,39 @@ mod modern_rules {
             assert_eq!(state.active.y, DEADLINE_Y);
             assert!(can_place(&state.board, state.active));
             assert_eq!(state.garbage_remaining, lines);
-            assert_eq!(
-                state.garbage_rows.iter().filter(|&&row| row).count(),
-                lines as usize,
-            );
+            // Jstris shows nine rows at once, whatever the race's length.
+            assert_eq!(state.cheese_height(), 9);
         }
+    }
+
+    /// Fills the hole of the top cheese row and clears it, as a piece would.
+    fn dig_one_cheese_row(state: &mut GameState) {
+        let y = (0..BOARD_HEIGHT)
+            .find(|y| state.garbage_rows[*y])
+            .expect("cheese") as i32;
+        for x in 0..BOARD_WIDTH as i32 {
+            if state.board.get(x, y).is_none() {
+                state.board.set(x, y, Some(PieceType::I));
+            }
+        }
+        let mask = full_rows_mask(&state.board);
+        assert_eq!(state.board.clear_full_rows(), 1);
+        assert_eq!(state.apply_row_clear_mask(&mask), 1);
+    }
+
+    #[test]
+    fn a_placement_that_clears_nothing_brings_the_cheese_back_to_nine_rows() {
+        let mut state = GameState::new(1);
+        state.seed_cheese(100, 7);
+        dig_one_cheese_row(&mut state);
+        dig_one_cheese_row(&mut state);
+        assert_eq!((state.cheese_height(), state.garbage_remaining), (7, 98));
+
+        // A real hard drop that clears no line.
+        let events = step(&mut state, config(), 0, &[Command::HardDrop], false);
+        assert!(!events.iter().any(|e| matches!(e, Event::LinesCleared(_))));
+        assert_eq!((state.cheese_height(), state.garbage_remaining), (9, 98));
+        assert!(!state.game_over);
     }
 
     #[test]

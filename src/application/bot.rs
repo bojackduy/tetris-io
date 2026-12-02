@@ -257,6 +257,29 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_cheese_race_can_be_dug_to_the_end() {
+        let mut report = String::new();
+        for (seed, target) in [(21, 10), (22, 18)] {
+            let mut state = GameState::new(seed);
+            state.seed_cheese(target, seed);
+            let mut most_rows = state.cheese_height();
+            while state.garbage_remaining > 0 && !state.game_over && state.pieces_placed < 600 {
+                let commands = plan(&state, RULES);
+                step(&mut state, RULES, 0, &commands, false);
+                most_rows = most_rows.max(state.cheese_height());
+                assert!(state.cheese_height() <= state.garbage_remaining);
+            }
+            report += &format!(
+                "{target} lines: {} left after {} pieces, game over {}, most rows at once {most_rows}\n",
+                state.garbage_remaining, state.pieces_placed, state.game_over
+            );
+            assert_eq!(state.garbage_remaining, 0, "{report}");
+            assert_eq!(most_rows, 9, "never more than nine rows at once:\n{report}");
+        }
+        println!("{report}");
+    }
+
+    #[test]
     fn a_plan_always_ends_in_a_hard_drop_and_places_one_piece() {
         let mut state = GameState::new(9);
         for _ in 0..50 {

@@ -346,6 +346,23 @@ frames: 10 ms becomes 13.9 ms at 144 Hz and 16.7 ms at 60 or 120 Hz. `InputConfi
 (setting "Jstris screen", default 60 Hz, 0 = exact millisecond timers) reproduces this. App
 figures come from `--trace` on the release binary driven through a PTY.
 
+### Cheese Race (2026-12-02)
+
+Read from `game.js` (`cheeseModeStart`, `addGarbage`, and the cheese branch of the
+line-clear code), after decoding its string table:
+
+| Jstris | Value | Here |
+| --- | --- | --- |
+| `maxCheeseHeight` | 9 rows on the field at once | `CHEESE_MAX_HEIGHT` |
+| `minCheeseHeight` | 3 | `CHEESE_MIN_HEIGHT` |
+| `cheeseModes` | 10, 18, 100 lines (and endless) | any length from 10 to 1000 |
+| Hole of a new row | `randomExcept(0, 9, lastHolePos)`: never the column of the row above | the same |
+| A placement that clears nothing | rows are added up to 9, never more than the lines still to clear | the same |
+| A placement that clears lines | one row is added, and only when fewer than 3 are left | the same |
+
+Before this the whole race was put on the field at once (20 lines filled it and ended the
+game at the first piece), and holes could line up in a column.
+
 ### Feel on a real terminal (2026-12-01 and 12-02)
 
 A player reported that auto-repeat seemed to start later than in Jstris and that the piece

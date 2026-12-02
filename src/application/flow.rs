@@ -1,5 +1,3 @@
-use crate::domain::board::PLAY_HEIGHT;
-
 pub const MENU_ITEMS: [&str; 9] = [
     "New Game",
     "Blitz",
@@ -28,11 +26,11 @@ pub const BLITZ_MAX_SECS: u64 = 600;
 pub const BLITZ_STEP_SECS: u64 = 30;
 pub const FORTY_LINES_DEFAULT_TARGET: u32 = 40;
 pub const FORTY_LINES_MIN_TARGET: u32 = 10;
-pub const FORTY_LINES_MAX_TARGET: u32 = 200;
+pub const FORTY_LINES_MAX_TARGET: u32 = 1000;
 pub const FORTY_LINES_STEP_TARGET: u32 = 10;
 pub const CHEESE_DEFAULT_TARGET: u32 = 10;
 pub const CHEESE_MIN_TARGET: u32 = 10;
-pub const CHEESE_MAX_TARGET: u32 = PLAY_HEIGHT as u32 + 20;
+pub const CHEESE_MAX_TARGET: u32 = 1000;
 pub const CHEESE_STEP_TARGET: u32 = 1;
 
 const BLITZ_LABEL_WIDTH: usize = 26;
@@ -292,6 +290,58 @@ pub fn format_cheese_menu_item(target: u32) -> String {
         target,
         width = CHEESE_LABEL_WIDTH
     )
+}
+
+/// A Blitz length as typed: `m:ss`, a number of minutes up to 10, or seconds.
+/// The result is kept inside the allowed range.
+pub fn parse_blitz_entry(text: &str) -> Option<u64> {
+    let secs = match text.split_once(':') {
+        Some((minutes, seconds)) => {
+            let seconds = if seconds.is_empty() {
+                0
+            } else {
+                seconds.parse::<u64>().ok()?
+            };
+            minutes
+                .parse::<u64>()
+                .ok()?
+                .checked_mul(60)?
+                .checked_add(seconds)?
+        }
+        None => {
+            let number = text.parse::<u64>().ok()?;
+            if number <= BLITZ_MAX_SECS / 60 {
+                number * 60
+            } else {
+                number
+            }
+        }
+    };
+    Some(secs.clamp(BLITZ_MIN_SECS, BLITZ_MAX_SECS))
+}
+
+/// A line count as typed, kept inside `min..=max`.
+pub fn parse_lines_entry(text: &str, min: u32, max: u32) -> Option<u32> {
+    Some(text.parse::<u32>().ok()?.clamp(min, max))
+}
+
+/// The menu entries, with what is being typed in place of the selected value.
+/// A trailing `_` tells the menu to draw it as a field.
+pub fn menu_items_typing(
+    blitz_duration_secs: u64,
+    forty_lines_target: u32,
+    cheese_target: u32,
+    selected: usize,
+    typed: Option<&str>,
+) -> Vec<String> {
+    let mut items = menu_items(blitz_duration_secs, forty_lines_target, cheese_target);
+    if let (Some(typed), Some(item)) = (typed, items.get_mut(selected))
+        && matches!(selected, MENU_BLITZ | MENU_FORTY_LINES | MENU_CHEESE)
+    {
+        let label = MENU_ITEMS[selected];
+        *item = format!("{label:<26} {typed}_");
+    }
+    items
 }
 
 pub fn adjust_blitz_duration(duration_secs: u64, direction: i32) -> u64 {

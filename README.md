@@ -47,7 +47,7 @@ Binaries for macOS, Linux and Windows are on the
 | In a game | Key | In menus | Key |
 | --- | --- | --- | --- |
 | Move | `←` `→` | Move | `↑` `↓` or `j` `k` |
-| Soft drop | `↓` | Adjust a value | `←` `→` or `h` `l` |
+| Soft drop | `↓` | Adjust a value | `←` `→` or `h` `l`, or type the number |
 | Hard drop | `Space` | Select | `Enter` |
 | Rotate right, left, 180° | `↑`, `Z`, `A` | Back | `Esc` |
 | Hold | `C` | Quit | `Q` |
@@ -112,6 +112,9 @@ flowchart LR
   adapters --> domain
   app --> domain
 ```
+
+`scripts/harness.py` drives the real binary through a pseudo-terminal (keys in, screen
+out) for end-to-end checks and for recording the GIFs.
 
 Dependencies only point inwards, and four guard rails keep it that way:
 

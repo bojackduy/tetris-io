@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
-use super::board::{BOARD_HEIGHT, BOARD_WIDTH, Board, DEADLINE_Y, PLAY_HEIGHT};
+use super::board::{BOARD_HEIGHT, BOARD_WIDTH, Board, DEADLINE_Y};
 use super::garbage::{GarbageChunk, GarbageConfig, GarbageQueue};
 use super::piece::{Piece, PieceType, Rotation};
 use super::rng::{BagRng, OwnRng, PieceRng};
@@ -30,6 +30,18 @@ pub struct LockRecord {
     pub cleared_rows: Vec<usize>,
     /// Garbage rows that entered the field after this placement.
     pub garbage_rows: u32,
+}
+
+/// Cheese rows shown at once in a Cheese Race (Jstris `maxCheeseHeight`).
+pub const CHEESE_MAX_HEIGHT: u32 = 9;
+/// Below this many rows, a clear brings the next row up at once (Jstris `minCheeseHeight`).
+pub const CHEESE_MIN_HEIGHT: u32 = 3;
+
+/// Where a Cheese Race's garbage rows come from.
+#[derive(Debug, Clone)]
+pub struct Cheese {
+    last_hole: Option<usize>,
+    rng: OwnRng,
 }
 
 /// A clone is for trying a move out: same field, piece and queue, but its own
@@ -67,7 +79,11 @@ pub struct GameState {
     pub last_clear_was_pc: bool,
     pub level: u32,
     pub garbage_rows: [bool; BOARD_HEIGHT],
+    /// Cheese Race: garbage lines still to clear, on the field or not yet shown
+    /// (Jstris `linesRemaining`).
     pub garbage_remaining: u32,
+    /// Cheese Race: where the next garbage row comes from.
+    pub cheese: Option<Cheese>,
     /// Jstris `gDelay`: how long an attack waits before it can enter the field.
     pub garbage_delay_ms: u64,
     /// Solid rows waiting for the next lock (Jstris `solidToAdd`).
@@ -121,6 +137,7 @@ impl GameState {
             level: 1,
             garbage_rows: [false; BOARD_HEIGHT],
             garbage_remaining: 0,
+            cheese: None,
             garbage_delay_ms: 0,
             solid_to_add: 0,
             solid_clock: None,
@@ -165,27 +182,62 @@ impl GameState {
         self.queue.iter().take(count).copied().collect()
     }
 
+    /// Starts a Cheese Race of `target_lines` garbage lines, as Jstris's
+    /// `cheeseModeStart` does: only [`CHEESE_MAX_HEIGHT`] rows are on the field
+    /// at once, and the rest rise as the player digs.
     pub fn seed_cheese(&mut self, target_lines: u32, seed: u64) {
-        let max_lines = PLAY_HEIGHT as u32;
-        let lines = target_lines.min(max_lines);
-        if lines == 0 {
+        if target_lines == 0 {
             return;
         }
-
         self.garbage_rows = [false; BOARD_HEIGHT];
-        self.garbage_remaining = lines;
+        self.garbage_remaining = target_lines;
+        self.cheese = Some(Cheese {
+            last_hole: None,
+            rng: OwnRng(StdRng::seed_from_u64(seed ^ 0x9E3779B97F4A7C15)),
+        });
+        for _ in 0..target_lines.min(CHEESE_MAX_HEIGHT) {
+            self.add_cheese_row();
+        }
+    }
 
-        let mut rng = StdRng::seed_from_u64(seed ^ 0x9E3779B97F4A7C15);
-        for i in 0..lines {
-            let row = BOARD_HEIGHT - 1 - i as usize;
-            self.garbage_rows[row] = true;
-            let hole = rng.random_range(0..BOARD_WIDTH);
-            for x in 0..BOARD_WIDTH {
-                if x != hole {
-                    self.board
-                        .set_garbage(x as i32, row as i32, Some(PieceType::O));
-                }
-            }
+    /// Cheese rows on the field now (Jstris `cheeseLevel`).
+    pub fn cheese_height(&self) -> u32 {
+        self.garbage_rows.iter().filter(|row| **row).count() as u32
+    }
+
+    /// Raises one cheese row from the floor. Its hole is never under the hole
+    /// of the row above it (Jstris `randomExcept(0, 9, lastHolePos)`).
+    fn add_cheese_row(&mut self) {
+        let Some(cheese) = self.cheese.as_mut() else {
+            return;
+        };
+        let mut hole = cheese.rng.0.random_range(0..BOARD_WIDTH - 1);
+        if cheese.last_hole.is_some_and(|last| hole >= last) {
+            hole += 1;
+        }
+        cheese.last_hole = Some(hole);
+        self.board.insert_garbage(1, &[hole]);
+        self.garbage_rows.copy_within(1.., 0);
+        self.garbage_rows[BOARD_HEIGHT - 1] = true;
+    }
+
+    /// Cheese Race, after a piece locks (Jstris `checkLineClears`). A placement
+    /// that cleared nothing brings the cheese back up to [`CHEESE_MAX_HEIGHT`]
+    /// rows; one that cleared lines adds a single row, and only when fewer than
+    /// [`CHEESE_MIN_HEIGHT`] are left. Rows never outnumber the lines still to clear.
+    pub fn cheese_after_lock(&mut self, cleared_lines: bool) {
+        if self.cheese.is_none() {
+            return;
+        }
+        let height = self.cheese_height();
+        let hidden = self.garbage_remaining.saturating_sub(height);
+        let rows = if cleared_lines {
+            u32::from(hidden > 0 && height < CHEESE_MIN_HEIGHT)
+        } else {
+            CHEESE_MAX_HEIGHT.saturating_sub(height).min(hidden)
+        };
+        for _ in 0..rows {
+            self.add_cheese_row();
         }
     }
 
@@ -362,6 +414,116 @@ mod tests {
             assert_eq!(state.elapsed_since_spawn_ms, 0);
             assert_eq!(state.elapsed_since_first_contact_ms, 0);
         }
+    }
+
+    fn hole_columns(state: &GameState) -> Vec<usize> {
+        let cells = state.board.cells();
+        (0..BOARD_HEIGHT)
+            .filter(|y| state.garbage_rows[*y])
+            .map(|y| {
+                (0..BOARD_WIDTH)
+                    .find(|x| cells[y][*x].is_none())
+                    .expect("a hole")
+            })
+            .collect()
+    }
+
+    /// Clears the top `rows` cheese rows the way a line clear does. Cheese is
+    /// always dug from the top: a lower hole sits under a filled cell.
+    fn dig(state: &mut GameState, rows: usize) {
+        let mut mask = [false; BOARD_HEIGHT];
+        let top = (0..BOARD_HEIGHT)
+            .find(|y| state.garbage_rows[*y])
+            .expect("cheese");
+        for (y, cleared) in mask.iter_mut().enumerate().skip(top).take(rows) {
+            for x in 0..BOARD_WIDTH {
+                state.board.set(x as i32, y as i32, Some(PieceType::I));
+            }
+            *cleared = true;
+        }
+        assert_eq!(state.board.clear_full_rows(), rows);
+        assert_eq!(state.apply_row_clear_mask(&mask), rows as u32);
+    }
+
+    #[test]
+    fn a_long_cheese_race_shows_nine_rows_and_never_fills_the_field() {
+        for target in [10, 20, 100, 1000] {
+            let mut state = GameState::new(1);
+            state.seed_cheese(target, u64::from(target));
+            assert_eq!(state.garbage_remaining, target);
+            assert_eq!(state.cheese_height(), CHEESE_MAX_HEIGHT, "target {target}");
+            // Everything above the nine rows is empty: there is room to play.
+            let cells = state.board.cells();
+            let top = BOARD_HEIGHT - CHEESE_MAX_HEIGHT as usize;
+            assert!(
+                cells[..top]
+                    .iter()
+                    .all(|row| row.iter().all(Option::is_none))
+            );
+        }
+    }
+
+    #[test]
+    fn two_cheese_rows_on_top_of_each_other_never_share_the_hole_column() {
+        for seed in 0..200 {
+            let mut state = GameState::new(seed);
+            state.seed_cheese(100, seed);
+            for _ in 0..30 {
+                dig(&mut state, 1);
+                state.cheese_after_lock(false);
+            }
+            let holes = hole_columns(&state);
+            assert_eq!(holes.len(), 9);
+            assert!(
+                holes.windows(2).all(|pair| pair[0] != pair[1]),
+                "seed {seed}: {holes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn cheese_rises_as_jstris_does_after_each_placement() {
+        let mut state = GameState::new(1);
+        state.seed_cheese(100, 3);
+
+        // A clear leaves the field alone while three or more rows remain...
+        dig(&mut state, 4);
+        state.cheese_after_lock(true);
+        assert_eq!((state.cheese_height(), state.garbage_remaining), (5, 96));
+        // ...and the next placement without a clear brings it back to nine.
+        state.cheese_after_lock(false);
+        assert_eq!((state.cheese_height(), state.garbage_remaining), (9, 96));
+
+        // Dug down under three rows: one row comes up at once, even on a clear.
+        dig(&mut state, 4);
+        state.cheese_after_lock(true);
+        dig(&mut state, 3);
+        state.cheese_after_lock(true);
+        assert_eq!((state.cheese_height(), state.garbage_remaining), (3, 89));
+    }
+
+    #[test]
+    fn the_end_of_a_cheese_race_runs_out_of_rows_instead_of_adding_more() {
+        let mut state = GameState::new(1);
+        state.seed_cheese(10, 3);
+        assert_eq!(state.cheese_height(), 9, "the tenth row is still hidden");
+        dig(&mut state, 2);
+        state.cheese_after_lock(false);
+        assert_eq!(
+            (state.cheese_height(), state.garbage_remaining),
+            (8, 8),
+            "the last row came up"
+        );
+        dig(&mut state, 4);
+        state.cheese_after_lock(false);
+        assert_eq!(
+            (state.cheese_height(), state.garbage_remaining),
+            (4, 4),
+            "nothing left to add"
+        );
+        dig(&mut state, 4);
+        state.cheese_after_lock(true);
+        assert_eq!((state.cheese_height(), state.garbage_remaining), (0, 0));
     }
 
     #[test]
