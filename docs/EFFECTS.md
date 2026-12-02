@@ -118,7 +118,9 @@ opens and, for game modes, on the clock and mode tag during play.
 | Name popup | Before hosting or joining: a field for the name others will see, over the menu. `Enter` waits until it is not empty |
 | Join | An address field, the error if any, and example addresses |
 | Version popup | Over the join page when the room runs another version: which version it runs and the commands that update yours |
-| Lobby | Players in their colours with host star and wins; how to invite (LAN address, tunnel command); a status line that says what happens next. The host's footer shows the bot keys: `B` add, `←` `→` speed, `X` remove |
+| Lobby | Players in their colours with host star and wins; how to invite (LAN address, tunnel command); a status line that says what happens next. The host's footer shows the bot keys: `B` add, `←` `→` speed, `X` remove. Under the invite panel, the chat: who joined, who left and what was said; watchers are counted apart and tagged |
+| Watching | For a watcher or someone who joined mid-round: every contestant's board, how many still play, and why you are not playing |
+| Chat row | In a round, the bottom row: the newest line for six seconds, or the field while you type |
 | Save score | The score in block digits and the name field |
 | Game | A heavy board frame, HOLD / NEXT tabs, the clock in the mode's colour; the footer names the restart key you bound |
 | Pause, game over, round results | The dimmed game behind a panel with a coloured title bar |

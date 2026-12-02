@@ -20,6 +20,26 @@ pub struct KeyBindings {
     pub restart: KeyCode,
 }
 
+impl KeyBindings {
+    /// Whether any game action is bound to this key.
+    pub fn uses(&self, code: KeyCode) -> bool {
+        [
+            self.move_left,
+            self.move_right,
+            self.soft_drop,
+            self.rotate_left,
+            self.rotate_right,
+            self.rotate_180,
+            self.hold,
+            self.hard_drop,
+            self.quit,
+            self.restart,
+        ]
+        .iter()
+        .any(|bound| matches_keycode(*bound, code))
+    }
+}
+
 impl Default for KeyBindings {
     fn default() -> Self {
         Self {

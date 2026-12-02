@@ -29,7 +29,17 @@ starts with the one you used last time, and `Enter` waits until it is not empty.
    garbage rules and shows up in the results. All levels choose placements the same way
    (see `src/application/bot.rs`); only the speed differs.
 4. **Round:** last player standing wins. `Esc` leaves the room; a live round cannot be
-   paused. Someone who joins mid-round waits in the lobby for the next one.
+   paused.
+5. **Chat:** `T` opens a field for a message in the lobby, on the results and while you
+   watch; during a round `Enter` opens it too (and `T`, unless you bound it to a game
+   action). `Enter` sends, `Esc` cancels. While you type in a round your piece keeps
+   falling. The lobby keeps the last lines, with who joined and left; in a round the
+   newest line shows on the bottom row for six seconds.
+6. **Watching:** `S` in the lobby switches you between playing and watching, from the
+   next round on. A watcher sees every contestant's board instead of one of their own,
+   is not dealt pieces, cannot be attacked and is in no result. Two players are still
+   needed to start; watchers do not count. Someone who joins while a round is running
+   watches it and plays the next one.
 
 ## Transport
 
@@ -42,8 +52,8 @@ tunnels do not drop an idle lobby. Frames above 4 KiB are refused by the host.
 The player who runs the room connects with a secret path only that process knows; no
 other connection can become host, whatever order they arrive in.
 
-Players must run the same protocol version (3 since tetris-io 0.3.4, when rand 0.10
-started dealing different pieces from the same seed). A joiner whose Set name carries
+Players must run the same protocol version: 4 since tetris-io 0.4.0 (chat and watching),
+3 since 0.3.4 (rand 0.10 deals different pieces from the same seed). A joiner whose Set name carries
 another `v` leaves the room at once and gets a Notice saying which version the room runs;
 from then on the host sends it nothing else. A joiner whose Welcome carries another `v`
 hangs up and shows a popup with the update commands.
@@ -60,8 +70,8 @@ layouts are Jstris's (`Live.handleResponse`, `Live.onMessage`, `Live.sendAttack`
 | --- | --- | --- |
 | 1 | Welcome | `cid` your id, `v` protocol version, `av` the host's tetris-io version (from 0.3.4) |
 | 12 | Room joined | `rc` your slot, `h` host cid, `conf` `{gdm, gDelay, sg, max}` |
-| 4 | Room state | `players` `{cid: {n, rc, w, pl, p}}`, `h`, `play`, `gid` |
-| 2 | Player joined | `cid`, `n` name, `rc`, `w` wins, `pl` playing, `p` place |
+| 4 | Room state | `players` `{cid: {n, rc, w, pl, p, sp}}`, `h`, `play`, `gid`. Also sent right after a round starts |
+| 2 | Player joined | `cid`, `n` name, `rc`, `w` wins, `pl` playing, `p` place, `sp` watches instead of playing |
 | 3 | Player left | `cid` |
 | 8 | Name changed | `cid`, `n` |
 | 5 | Round start | `seed` (decimal string), `gid` round id |
@@ -70,7 +80,8 @@ layouts are Jstris's (`Live.handleResponse`, `Live.onMessage`, `Live.sendAttack`
 | 15 | Results update | same as 9, sent when the winner's stats arrive |
 | 13 | Incoming attack | `a` lines, `cid` sender |
 | 17 | Solid garbage starts | none |
-| 6 | Notice | `cid` 0, `m` text |
+| 6 | Chat | `cid` who said it, `m` text (one line, 120 characters at most) |
+| 6 | Notice | `cid` 0, `m` text from the room itself |
 
 Result rows: `c` cid, `n` name, `pl` place, `w` wins, `t` seconds survived (negative =
 left mid-round, as in Jstris), `a` lines sent, `r` lines received, `p` pieces placed.
@@ -80,7 +91,9 @@ left mid-round, as in Jstris), `a` lines sent, `r` lines received, `p` pieces pl
 | `t` | Meaning | Fields |
 | --- | --- | --- |
 | 8 | Set name | `n` (15 characters at most), `v` protocol version |
-| 5 | Start a round | host only |
+| 5 | Start a round | host only; needs two members who are not watching |
+| 6 | Say something | `m` text; the room cleans it and sends it to everyone |
+| 18 | Watch or play | `on` true to watch from the next round. Not a Jstris id |
 | 7 | I topped out | `g` round id, `d` `{pcs}` |
 | 14 | Final stats | `gid`, `d` `{pcs}` (the winner, after round end) |
 
@@ -136,8 +149,9 @@ fit is summarised as `+N more`.
 1. Only the "targets" distribution mode; no divide, toAll, toMost, toSelf, random, roulette.
 2. Line attack and combo attack are added together before sending (byte 3 is 0) and
    arrive as one block. How Jstris's server splits them is not visible to a client.
-3. No chat, teams, spectator switch, replays or live replay streaming
-   (`transmitMode` 1 and 2); boards travel as snapshots only.
+3. No teams, replays or live replay streaming (`transmitMode` 1 and 2); boards travel
+   as snapshots only. Chat is plain text with no commands, and watching is a switch in
+   the lobby rather than Jstris's spectator mode.
 4. The bots are this game's own (`src/application/bot.rs`), not the ones Jstris offers
    (MisaMino, Real_Block, jez_Block). They do not T-spin.
 5. Garbage messiness other than 0, wide gaps, inverted and solid attacks are not implemented.

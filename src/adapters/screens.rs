@@ -660,6 +660,8 @@ pub struct LobbyPlayer<'a> {
     pub wins: u32,
     pub host: bool,
     pub you: bool,
+    /// Watches rounds instead of playing them.
+    pub spectator: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -680,6 +682,10 @@ pub struct LobbyView<'a> {
     pub notice: Option<&'a str>,
     /// The name being typed, while renaming.
     pub renaming: Option<&'a str>,
+    /// The room's chat, oldest first: who said it (`None` for the room itself) and what.
+    pub chat: &'a [(Option<&'a str>, &'a str)],
+    /// The message being typed, while the chat field is open.
+    pub chat_input: Option<&'a str>,
 }
 
 fn dots(anim: ScreenAnim) -> &'static str {
@@ -694,24 +700,29 @@ pub fn render_lobby(frame: &mut Frame, view: &LobbyView, anim: ScreenAnim) {
     let color = if hosting { ACCENT_HOST } else { ACCENT_JOIN };
     // The footer drops hints that do not fit, so a narrow terminal gets short ones.
     let room = usize::from(frame.area().width.saturating_sub(4).min(MAX_WIDTH)).saturating_sub(20);
-    let remove = if view.bots > 0 { "  X remove" } else { "" };
+    let remove = if view.bots > 0 { "  X del" } else { "" };
     let mut host_hints = format!(
-        "⏎ start round  B add {} bot ←→{remove}  N name  Esc close",
+        "⏎ start  B {} bot ←→{remove}  T chat  S watch  N name  Esc",
         view.bot_level
     );
     if host_hints.chars().count() > room {
-        host_hints = format!("⏎ start round  B {} bot ←→  Esc close", view.bot_level);
+        host_hints = format!("⏎ start  B {} bot  T chat  Esc", view.bot_level);
     }
     let (status, hints) = if !view.connected {
         ("CONNECTING", "Esc cancel")
+    } else if view.chat_input.is_some() {
+        ("CHAT", "⏎ send  Esc cancel")
     } else if view.renaming.is_some() {
         ("RENAMING", "⏎ save  Esc cancel")
     } else if view.is_host && view.hosted_port.is_some() {
         ("YOU ARE THE HOST", host_hints.as_str())
     } else if view.is_host {
-        ("YOU ARE THE HOST", "⏎ start round  N rename  Esc leave")
+        (
+            "YOU ARE THE HOST",
+            "⏎ start  T chat  S watch  N name  Esc leave",
+        )
     } else {
-        ("WAITING FOR THE HOST", "N rename  Esc leave")
+        ("WAITING FOR THE HOST", "T chat  S watch  N name  Esc leave")
     };
     let content = page(
         frame,
@@ -761,7 +772,16 @@ pub fn render_lobby(frame: &mut Frame, view: &LobbyView, anim: ScreenAnim) {
     let right_x = x + left_w + 3;
 
     // Players.
-    let count = format!("PLAYERS {}/{}", view.players.len(), view.max_players);
+    let watchers = view.players.iter().filter(|p| p.spectator).count();
+    let count = if watchers > 0 {
+        format!(
+            "PLAYERS {}/{}  +{watchers} watching",
+            view.players.len() - watchers,
+            view.max_players
+        )
+    } else {
+        format!("PLAYERS {}/{}", view.players.len(), view.max_players)
+    };
     label(buf, content, x, y, &count);
     let invite_rows: u16 = if hosting { 6 } else { 5 };
     let list_h = if split {
@@ -801,7 +821,11 @@ pub fn render_lobby(frame: &mut Frame, view: &LobbyView, anim: ScreenAnim) {
             text(buf, rect, rx + 2, ry, "★", GOLD, true);
         }
         text(buf, rect, rx + 4, ry, player.name, WHITE, player.you);
-        let wins = format!("{} wins", player.wins);
+        let wins = if player.spectator {
+            "watching".to_string()
+        } else {
+            format!("{} wins", player.wins)
+        };
         let tag = if player.you { "  YOU" } else { "" };
         let tail = format!("{wins}{tag}");
         let tx = i32::from(rect.right()) - tail.chars().count() as i32 - 2;
@@ -861,9 +885,70 @@ pub fn render_lobby(frame: &mut Frame, view: &LobbyView, anim: ScreenAnim) {
         }
     }
 
-    // Status line, or the name field while renaming.
+    // Chat: the newest lines under the invite panel, when the page is wide enough.
+    let chat_y = iy + invite_rows + 1;
+    if split && chat_y + 2 <= status_y && iw >= 20 {
+        let panel = Rect::new(ix, chat_y, iw, status_y - chat_y);
+        label(buf, panel, ix, chat_y, "CHAT");
+        let rows = usize::from(panel.height - 1);
+        if view.chat.is_empty() {
+            text(
+                buf,
+                panel,
+                i32::from(ix) + 2,
+                i32::from(chat_y) + 1,
+                "T to say something",
+                DIM,
+                false,
+            );
+        }
+        let from = view.chat.len().saturating_sub(rows);
+        for (n, (who, said)) in view.chat[from..].iter().enumerate() {
+            let ly = i32::from(chat_y) + 1 + n as i32;
+            match who {
+                Some(who) => {
+                    let name = format!("{who}: ");
+                    text(buf, panel, i32::from(ix) + 2, ly, &name, WHITE, true);
+                    let tx = i32::from(ix) + 2 + name.chars().count() as i32;
+                    text(buf, panel, tx, ly, said, SOFT, false);
+                }
+                None => text(
+                    buf,
+                    panel,
+                    i32::from(ix) + 2,
+                    ly,
+                    &format!("· {said}"),
+                    DIM,
+                    false,
+                ),
+            }
+        }
+    }
+
+    // Status line, or a field while typing a message or a new name.
     let rect = Rect::new(x, status_y, w, 1);
-    if let Some(name) = view.renaming {
+    if let Some(message) = view.chat_input {
+        fill(buf, rect, FIELD);
+        text(
+            buf,
+            rect,
+            i32::from(x) + 2,
+            i32::from(status_y),
+            "SAY",
+            DIM,
+            false,
+        );
+        // Keep the end of a long message in view: that is where the cursor is.
+        let room = usize::from(w).saturating_sub(12);
+        let skip = message.chars().count().saturating_sub(room);
+        let shown: String = message.chars().skip(skip).collect();
+        field(
+            buf,
+            Rect::new(x + 7, status_y, w.saturating_sub(8), 1),
+            &shown,
+            anim.blink(1.0),
+        );
+    } else if let Some(name) = view.renaming {
         fill(buf, rect, FIELD);
         text(
             buf,

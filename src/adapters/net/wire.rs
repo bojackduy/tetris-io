@@ -7,7 +7,10 @@ use serde_json::{Map, Value, json};
 
 /// 2: rounds begin with the 1.8 s READY / GO, which every client must share.
 /// 3: rand 0.10 deals different pieces from the same round seed.
-pub const PROTOCOL_VERSION: u32 = 3;
+/// 4: chat, and members who watch instead of play.
+pub const PROTOCOL_VERSION: u32 = 4;
+/// Longest chat message, in characters.
+pub const CHAT_MAX_CHARS: usize = 120;
 /// This build's version, sent with the welcome so a refused player can be told
 /// which version the room runs.
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -33,6 +36,8 @@ const T_ATTACK: u64 = 13;
 const T_STATS: u64 = 14;
 const T_RESULTS: u64 = 15;
 const T_SOLID: u64 = 17;
+/// Not a Jstris id: Jstris has no message for switching to watching.
+const T_SPECTATE: u64 = 18;
 const B_SNAPSHOT: u8 = 2;
 const B_ATTACK: u8 = 13;
 const SNAPSHOT_LEN: usize = 3 + ROWS * COLS / 2;
@@ -78,6 +83,8 @@ pub struct PlayerInfo {
     pub playing: bool,
     /// Place in the running round once out; 0 otherwise.
     pub place: u32,
+    /// Watches rounds instead of playing them.
+    pub spectator: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -142,6 +149,11 @@ pub enum ServerMsg {
         from: u32,
     },
     SolidStart,
+    /// Something a member said.
+    Chat {
+        cid: u32,
+        text: String,
+    },
     Notice {
         text: String,
     },
@@ -161,6 +173,14 @@ pub enum ClientMsg {
     },
     /// Host asks for a new round.
     Start,
+    /// Says something to the room.
+    Chat {
+        text: String,
+    },
+    /// Watch the next rounds (`on`) or play them again.
+    Spectate {
+        on: bool,
+    },
     GameOver {
         gid: u32,
         pieces: u32,
@@ -182,6 +202,18 @@ pub enum ClientMsg {
         red_bar: u8,
         matrix: Matrix,
     },
+}
+
+/// A chat message as the room passes it on: one line, no control characters,
+/// at most [`CHAT_MAX_CHARS`]. Empty when nothing is left to say.
+pub fn clean_chat(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(CHAT_MAX_CHARS)
+        .collect()
 }
 
 pub fn clean_name(raw: &str) -> String {
@@ -207,7 +239,7 @@ fn u32_of(value: &Value, key: &str) -> Option<u32> {
 }
 
 fn player_json(p: &PlayerInfo) -> Value {
-    json!({"n": p.name, "rc": p.rc, "w": p.wins, "pl": p.playing, "p": p.place})
+    json!({"n": p.name, "rc": p.rc, "w": p.wins, "pl": p.playing, "p": p.place, "sp": p.spectator})
 }
 
 fn player_from(cid: u32, value: &Value) -> Option<PlayerInfo> {
@@ -218,6 +250,7 @@ fn player_from(cid: u32, value: &Value) -> Option<PlayerInfo> {
         wins: u32_of(value, "w").unwrap_or(0),
         playing: value.get("pl").and_then(Value::as_bool).unwrap_or(false),
         place: u32_of(value, "p").unwrap_or(0),
+        spectator: value.get("sp").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
@@ -322,6 +355,7 @@ impl ServerMsg {
             Self::Attack { lines, from } => text(json!({"t": T_ATTACK, "a": lines, "cid": from})),
             Self::SolidStart => text(json!({"t": T_SOLID})),
             Self::Notice { text: msg } => text(json!({"t": T_CHAT, "cid": 0, "m": msg})),
+            Self::Chat { cid, text: msg } => text(json!({"t": T_CHAT, "cid": cid, "m": msg})),
             Self::Snapshot {
                 rc,
                 red_bar,
@@ -407,9 +441,14 @@ impl ServerMsg {
                 from: u32_of(&v, "cid").unwrap_or(0),
             },
             T_SOLID => Self::SolidStart,
-            T_CHAT => Self::Notice {
-                text: v.get("m")?.as_str()?.to_string(),
-            },
+            // Jstris's chat id: from the room itself (cid 0) it is a notice.
+            T_CHAT => {
+                let text = v.get("m")?.as_str()?.to_string();
+                match u32_of(&v, "cid").unwrap_or(0) {
+                    0 => Self::Notice { text },
+                    cid => Self::Chat { cid, text },
+                }
+            }
             _ => return None,
         })
     }
@@ -420,6 +459,8 @@ impl ClientMsg {
         match self {
             Self::Name { name, version } => text(json!({"t": T_NAME, "n": name, "v": version})),
             Self::Start => text(json!({"t": T_START})),
+            Self::Chat { text: msg } => text(json!({"t": T_CHAT, "m": msg})),
+            Self::Spectate { on } => text(json!({"t": T_SPECTATE, "on": on})),
             Self::GameOver { gid, pieces } => {
                 text(json!({"t": T_OUT, "g": gid, "d": {"pcs": pieces}}))
             }
@@ -474,6 +515,12 @@ impl ClientMsg {
                 version: u32_of(&v, "v").unwrap_or(0),
             },
             T_START => Self::Start,
+            T_CHAT => Self::Chat {
+                text: v.get("m")?.as_str()?.to_string(),
+            },
+            T_SPECTATE => Self::Spectate {
+                on: v.get("on").and_then(Value::as_bool).unwrap_or(true),
+            },
             T_OUT => Self::GameOver {
                 gid: u32_of(&v, "g")?,
                 pieces: pieces(&v),

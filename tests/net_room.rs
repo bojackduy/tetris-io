@@ -105,8 +105,16 @@ fn text_frames_carry_jstris_type_ids_and_round_trip() {
         wins: 3,
         playing: true,
         place: 0,
+        spectator: true,
     };
     let server = [
+        ServerMsg::Chat {
+            cid: 3,
+            text: "nice quad".to_string(),
+        },
+        ServerMsg::Notice {
+            text: "Room is full".to_string(),
+        },
         ServerMsg::Welcome {
             cid: 4,
             version: PROTOCOL_VERSION,
@@ -157,6 +165,11 @@ fn text_frames_carry_jstris_type_ids_and_round_trip() {
             version: PROTOCOL_VERSION,
         },
         ClientMsg::Start,
+        ClientMsg::Chat {
+            text: "gl hf".to_string(),
+        },
+        ClientMsg::Spectate { on: true },
+        ClientMsg::Spectate { on: false },
         ClientMsg::GameOver { gid: 7, pieces: 55 },
         ClientMsg::Stats { gid: 7, pieces: 80 },
     ];
@@ -361,6 +374,120 @@ fn a_player_on_another_version_leaves_the_room_and_is_told_why() {
 }
 
 #[test]
+fn chat_goes_to_everyone_cleaned_up_and_empty_lines_go_nowhere() {
+    let (mut room, c) = room_with(3);
+    let outs = room.handle(
+        c[1],
+        ClientMsg::Chat {
+            text: "  gl\u{7} hf  ".to_string(),
+        },
+        0,
+    );
+    let want = ServerMsg::Chat {
+        cid: c[1],
+        text: "gl hf".to_string(),
+    };
+    for cid in &c {
+        assert_eq!(
+            sent_to(&outs, *cid),
+            std::slice::from_ref(&want),
+            "everyone, the sender too"
+        );
+    }
+    assert!(
+        room.handle(
+            c[1],
+            ClientMsg::Chat {
+                text: " \n ".to_string()
+            },
+            0
+        )
+        .is_empty()
+    );
+    let long = room.handle(
+        c[0],
+        ClientMsg::Chat {
+            text: "x".repeat(500),
+        },
+        0,
+    );
+    let ServerMsg::Chat { text, .. } = &sent_to(&long, c[2])[0] else {
+        panic!("no chat");
+    };
+    assert_eq!(text.chars().count(), 120);
+}
+
+#[test]
+fn a_watcher_is_not_dealt_into_rounds_and_does_not_count_as_a_player() {
+    let (mut room, c) = room_with(3);
+    let outs = room.handle(c[2], ClientMsg::Spectate { on: true }, 0);
+    let ServerMsg::RoomState { players, .. } = &sent_to(&outs, c[0])[0] else {
+        panic!("everyone hears who watches");
+    };
+    assert_eq!(
+        players.iter().map(|p| p.spectator).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+
+    // Two players and a watcher: the round has two contestants.
+    let outs = room.handle(c[0], ClientMsg::Start, 0);
+    assert!(
+        sent_to(&outs, c[2])
+            .iter()
+            .any(|m| matches!(m, ServerMsg::RoundStart { .. })),
+        "the watcher hears the round start"
+    );
+    let ServerMsg::RoomState { players, .. } = sent_to(&outs, c[2])
+        .into_iter()
+        .rev()
+        .find(|m| matches!(m, ServerMsg::RoomState { .. }))
+        .expect("state")
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        players.iter().map(|p| p.playing).collect::<Vec<_>>(),
+        [true, true, false]
+    );
+    // An attack aimed at the watcher goes to a real player instead.
+    let outs = room.handle(c[0], attack(1, 4, 0, c[2]), 1000);
+    assert_eq!(sent_to(&outs, c[2]), [], "nothing lands on a watcher");
+    assert!(sent_to(&outs, c[1]).contains(&ServerMsg::Attack {
+        lines: 4,
+        from: c[0]
+    }));
+    // One player out ends the round; the watcher is in no result.
+    let outs = room.handle(c[1], ClientMsg::GameOver { gid: 1, pieces: 9 }, 5000);
+    let Some(ServerMsg::RoundEnd { results, .. }) = sent_to(&outs, c[2])
+        .into_iter()
+        .find(|m| matches!(m, ServerMsg::RoundEnd { .. }))
+    else {
+        panic!("the watcher sees the results");
+    };
+    assert_eq!(
+        results.iter().map(|r| r.cid).collect::<Vec<_>>(),
+        [c[0], c[1]]
+    );
+
+    // A watcher alone with one player is not a game; playing again makes it one.
+    let (mut room, c) = room_with(2);
+    room.handle(c[1], ClientMsg::Spectate { on: true }, 0);
+    let refused = room.handle(c[0], ClientMsg::Start, 0);
+    assert_eq!(
+        sent_to(&refused, c[0]),
+        [ServerMsg::Notice {
+            text: "Need at least 2 players".to_string()
+        }]
+    );
+    room.handle(c[1], ClientMsg::Spectate { on: false }, 0);
+    assert!(
+        room.handle(c[0], ClientMsg::Start, 0)
+            .iter()
+            .any(|o| matches!(o.msg, ServerMsg::RoundStart { .. }))
+    );
+}
+
+#[test]
 fn only_the_host_starts_and_a_round_needs_two_players() {
     let (mut room, cids) = room_with(1);
     let outs = room.handle(cids[0], ClientMsg::Start, 0);
@@ -392,6 +519,11 @@ fn only_the_host_starts_and_a_round_needs_two_players() {
                     gid: 1,
                 },
         },
+        // ...followed by who plays and who watches.
+        Out {
+            to: To::All,
+            msg: ServerMsg::RoomState { playing: true, .. },
+        },
     ] = outs[..]
     else {
         panic!("expected a round start, got {outs:?}");
@@ -408,6 +540,7 @@ fn only_the_host_starts_and_a_round_needs_two_players() {
                 },
             ..
         },
+        _,
     ] = outs[..]
     else {
         panic!("expected a second round, got {outs:?}");
@@ -635,10 +768,16 @@ fn a_hosted_room_keeps_its_owner_as_host_even_when_others_connect_first() {
     let outs = room.handle(owner, ClientMsg::Start, 0);
     assert!(matches!(
         &outs[..],
-        [Out {
-            to: To::All,
-            msg: ServerMsg::RoundStart { .. }
-        }]
+        [
+            Out {
+                to: To::All,
+                msg: ServerMsg::RoundStart { .. }
+            },
+            Out {
+                to: To::All,
+                msg: ServerMsg::RoomState { .. }
+            }
+        ]
     ));
     // When the owner goes, nobody inherits the room: its process is closing it.
     let outs = room.leave(owner, 10);

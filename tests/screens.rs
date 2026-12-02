@@ -242,6 +242,8 @@ fn lobby<'a>(players: &'a [LobbyPlayer<'a>]) -> LobbyView<'a> {
         last_winner: None,
         notice: None,
         renaming: None,
+        chat: &[],
+        chat_input: None,
     }
 }
 
@@ -252,6 +254,7 @@ fn the_lobby_shows_players_how_to_join_and_what_happens_next() {
         wins: 0,
         host: true,
         you: true,
+        spectator: false,
     }];
     let three = [
         LobbyPlayer {
@@ -259,18 +262,21 @@ fn the_lobby_shows_players_how_to_join_and_what_happens_next() {
             wins: 2,
             host: true,
             you: true,
+            spectator: false,
         },
         LobbyPlayer {
             name: "Bo",
             wins: 0,
             host: false,
             you: false,
+            spectator: false,
         },
         LobbyPlayer {
             name: "Cy",
             wins: 1,
             host: false,
             you: false,
+            spectator: false,
         },
     ];
     let page = |view: &LobbyView| {
@@ -300,8 +306,49 @@ fn the_lobby_shows_players_how_to_join_and_what_happens_next() {
     let bo = text.lines().find(|l| l.contains("Bo")).expect("row");
     assert!(!bo.contains('★') && !bo.contains("YOU"), "{bo}");
     assert!(text.contains("PLAYERS 3/12") && text.contains("Press ⏎ to start"));
-    assert!(text.contains("last round: ★ Cy") && text.contains("⏎ start round"));
-    assert!(text.contains("B add Normal bot"), "the host can add a bot");
+    assert!(text.contains("last round: ★ Cy") && text.contains("⏎ start"));
+    assert!(text.contains("B Normal bot"), "the host can add a bot");
+    assert!(text.contains("T chat") && text.contains("S watch"));
+
+    // Chat sits under the invite panel; a watcher is counted apart and tagged.
+    let with_watcher = [
+        three[0],
+        three[1],
+        LobbyPlayer {
+            spectator: true,
+            ..three[2]
+        },
+    ];
+    let said = [
+        (None, "Cy joined"),
+        (Some("Bo"), "ready when you are"),
+        (Some("Ann"), "gl hf"),
+    ];
+    let text = page(&LobbyView {
+        chat: &said,
+        ..lobby(&with_watcher)
+    });
+    assert!(text.contains("PLAYERS 2/12  +1 watching"), "{text}");
+    let cy = text
+        .lines()
+        .find(|l| l.contains("Cy") && !l.contains("joined"))
+        .expect("row");
+    assert!(cy.contains("watching") && !cy.contains("wins"), "{cy}");
+    assert!(
+        text.contains("CHAT") && text.contains("· Cy joined"),
+        "{text}"
+    );
+    assert!(text.contains("Bo: ready when you are") && text.contains("Ann: gl hf"));
+    let typing = page(&LobbyView {
+        chat: &said,
+        chat_input: Some("one more?"),
+        ..lobby(&with_watcher)
+    });
+    assert!(
+        typing.contains("SAY") && typing.contains("one more?"),
+        "{typing}"
+    );
+    assert!(typing.contains("⏎ send  Esc cancel"));
 
     // A guest sees where they are connected and who hosts.
     let guest_players = [
@@ -310,12 +357,14 @@ fn the_lobby_shows_players_how_to_join_and_what_happens_next() {
             wins: 0,
             host: true,
             you: false,
+            spectator: false,
         },
         LobbyPlayer {
             name: "Bo",
             wins: 0,
             host: false,
             you: true,
+            spectator: false,
         },
     ];
     let guest = LobbyView {
@@ -369,6 +418,7 @@ fn a_full_room_fits_and_narrow_terminals_stack_the_panels() {
             wins: i as u32,
             host: i == 0,
             you: i == 11,
+            spectator: false,
         })
         .collect();
     let (lines, _) = draw((80, 24), |f| {
@@ -445,6 +495,7 @@ fn pages_fit_any_terminal_and_only_move_on_full() {
         wins: 0,
         host: true,
         you: true,
+        spectator: false,
     }];
     let view = lobby(&players);
     let save = SaveView {
@@ -505,8 +556,9 @@ fn game_screens_and_overlays_fit_any_terminal() {
     use tetris_io::adapters::fx::GameFx;
     use tetris_io::adapters::net::ResultRow;
     use tetris_io::adapters::render::{
-        OpponentSlot, RenderContext, ResultsView, VersusView, render_game, render_game_over,
-        render_pause, render_results_overlay, render_versus,
+        ChatRow, OpponentSlot, RenderContext, ResultsView, VersusView, render_chat_row,
+        render_game, render_game_over, render_pause, render_results_overlay, render_versus,
+        render_watch,
     };
     use tetris_io::domain::state::GameState;
 
@@ -574,7 +626,92 @@ fn game_screens_and_overlays_fit_any_terminal() {
                 },
             );
         });
+        // A watcher's view and the chat row never panic either, at any size.
+        draw(size, |f| {
+            let at = render_watch(f, &slots, true);
+            render_chat_row(
+                f,
+                at,
+                ChatRow::Typing("a rather long message that will not fit"),
+            );
+            render_chat_row(
+                f,
+                at,
+                ChatRow::Said {
+                    who: Some("Bo"),
+                    text: "gg",
+                },
+            );
+        });
     }
+    // Watching: every contestant's board, a header, and why you are not playing.
+    let two = [
+        OpponentSlot {
+            name: "Ann",
+            playing: true,
+            place: 0,
+            targeted: false,
+            hit: 0.0,
+            place_fresh: false,
+            ..slots[0]
+        },
+        slots[0],
+    ];
+    let (lines, _) = draw((100, 24), |f| {
+        render_watch(f, &two, false);
+    });
+    let text = lines.join("\n");
+    assert!(
+        text.contains("WATCHING") && text.contains("1 of 2 still playing"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Ann") && text.contains("Bo") && text.contains("2nd"),
+        "{text}"
+    );
+    assert!(text.contains("You joined during this round") && text.contains("T chat"));
+    let (lines, _) = draw((100, 24), |f| {
+        render_watch(f, &two, true);
+    });
+    assert!(
+        lines
+            .join("\n")
+            .contains("press S in the lobby to play again")
+    );
+    // The chat row replaces the bottom row: the newest line, or the field.
+    let (lines, _) = draw((80, 24), |f| {
+        let at = render_watch(f, &two, true);
+        render_chat_row(
+            f,
+            at,
+            ChatRow::Said {
+                who: Some("Bo"),
+                text: "nice quad",
+            },
+        );
+    });
+    assert!(
+        lines[23].contains("CHAT") && lines[23].contains("Bo: nice quad"),
+        "{}",
+        lines[23]
+    );
+    let (lines, _) = draw((80, 24), |f| {
+        let at = render_watch(f, &two, true);
+        render_chat_row(
+            f,
+            at,
+            ChatRow::Said {
+                who: None,
+                text: "Cy joined",
+            },
+        );
+        render_chat_row(f, at, ChatRow::Typing("thx"));
+    });
+    assert!(
+        lines[23].contains("SAY") && lines[23].contains("thx▌") && lines[23].contains("⏎ send"),
+        "{}",
+        lines[23]
+    );
     // The overlays keep their content readable at the standard size.
     let (lines, _) = draw((80, 24), |f| render_pause(f, &state, ctx, 1));
     let text = lines.join("\n");

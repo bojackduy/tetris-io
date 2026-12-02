@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use crate::adapters::fx::{FxLevel, GameFx};
 use crate::adapters::input::{InputConfig, InputState};
-use crate::adapters::net::wire::{COLS, PROTOCOL_VERSION, ROWS, clean_name};
+use crate::adapters::net::wire::{
+    CHAT_MAX_CHARS, COLS, PROTOCOL_VERSION, ROWS, clean_chat, clean_name,
+};
 use crate::adapters::net::{
     ClientMsg, Endpoint, Matrix, NetClient, NetEvent, ResultRow, RoomConf, RoomServer, ServerMsg,
 };
@@ -51,7 +53,23 @@ pub struct Member {
     pub red_bar: u8,
     /// When this player went out of the running round.
     pub out_at: Option<Instant>,
+    /// Watches rounds instead of playing them.
+    pub spectator: bool,
 }
+
+/// One line of the room's chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatLine {
+    /// Who said it; `None` for the room's own lines (someone joined or left).
+    pub who: Option<String>,
+    pub text: String,
+    pub at: Instant,
+}
+
+/// How long a new chat line stays on screen during a round.
+pub const CHAT_FRESH: Duration = Duration::from_secs(6);
+/// Chat lines kept; older ones are dropped.
+const CHAT_KEPT: usize = 100;
 
 pub struct NetGame {
     pub session: NetSessionState,
@@ -99,6 +117,10 @@ pub struct NetRoom {
     pub results: Vec<ResultRow>,
     pub notice: Option<String>,
     pub game: Option<NetGame>,
+    /// What was said in the room, oldest first.
+    pub chat: Vec<ChatLine>,
+    /// The message being typed, while the chat field is open.
+    pub chat_input: Option<String>,
     /// Computer players this host added; they leave when dropped.
     bots: Vec<Bot>,
     bots_added: u32,
@@ -186,6 +208,8 @@ impl NetRoom {
             results: Vec::new(),
             notice: None,
             game: None,
+            chat: Vec::new(),
+            chat_input: None,
             bots: Vec::new(),
             bots_added: 0,
             bot_level: BotLevel::Normal,
@@ -231,8 +255,94 @@ impl NetRoom {
         self.members.iter().find(|m| m.cid == self.my_cid)
     }
 
+    /// The other contestants of the running or last round. Members who watch,
+    /// or who joined after it began, have no board to show.
     pub fn opponents(&self) -> impl Iterator<Item = &Member> {
-        self.members.iter().filter(|m| m.cid != self.my_cid)
+        self.members
+            .iter()
+            .filter(|m| m.cid != self.my_cid && (m.playing || m.place > 0))
+    }
+
+    /// Whether this player watches rounds instead of playing them.
+    pub fn spectating(&self) -> bool {
+        self.me().is_some_and(|me| me.spectator)
+    }
+
+    /// Asks the room to switch this player between watching and playing. It
+    /// applies from the next round.
+    pub fn toggle_spectating(&self) {
+        self.client.send(&ClientMsg::Spectate {
+            on: !self.spectating(),
+        });
+    }
+
+    /// A round is running and this player is not in it: a spectator, or
+    /// someone who joined after it began.
+    pub fn watching(&self) -> bool {
+        self.round_running && self.game.is_none()
+    }
+
+    /// Opens the chat field.
+    pub fn open_chat(&mut self) {
+        self.chat_input.get_or_insert_with(String::new);
+    }
+
+    /// A key typed into the open chat field.
+    pub fn chat_type(&mut self, c: char) {
+        if let Some(text) = self.chat_input.as_mut()
+            && !c.is_control()
+            && text.chars().count() < CHAT_MAX_CHARS
+        {
+            text.push(c);
+        }
+    }
+
+    pub fn chat_backspace(&mut self) {
+        if let Some(text) = self.chat_input.as_mut() {
+            text.pop();
+        }
+    }
+
+    /// Sends what was typed and closes the field. The line shows up when the
+    /// room sends it back, like everyone else's.
+    pub fn chat_send(&mut self) {
+        if let Some(text) = self.chat_input.take() {
+            let text = clean_chat(&text);
+            if !text.is_empty() {
+                self.client.send(&ClientMsg::Chat { text });
+            }
+        }
+    }
+
+    /// The newest chat line, while it is still fresh enough to show in a round.
+    pub fn fresh_chat(&self, now: Instant) -> Option<&ChatLine> {
+        // Only what people say: comings and goings stay in the lobby's log.
+        self.chat
+            .iter()
+            .rev()
+            .find(|line| line.who.is_some())
+            .filter(|line| now.duration_since(line.at) < CHAT_FRESH)
+    }
+
+    fn push_chat(&mut self, line: ChatLine) {
+        if line.text.is_empty() {
+            return;
+        }
+        self.chat.push(line);
+        if self.chat.len() > CHAT_KEPT {
+            self.chat.remove(0);
+        }
+    }
+
+    fn say_as_room(&mut self, text: String, at: Instant) {
+        // Not while the list of players first arrives: only real comings and goings.
+        if self.connected && self.my_cid != 0 {
+            self.push_chat(ChatLine {
+                who: None,
+                text,
+                at,
+            });
+        }
     }
 
     pub fn request_start(&self) {
@@ -319,6 +429,7 @@ impl NetRoom {
                             matrix: old.and_then(|m| m.matrix),
                             red_bar: old.map_or(0, |m| m.red_bar),
                             out_at: old.and_then(|m| m.out_at),
+                            spectator: p.spectator,
                         }
                     })
                     .collect();
@@ -335,18 +446,58 @@ impl NetRoom {
                     matrix: None,
                     red_bar: 0,
                     out_at: None,
+                    spectator: p.spectator,
                 });
                 self.members.sort_by_key(|m| m.rc);
             }
-            ServerMsg::PlayerLeft { cid } => self.members.retain(|m| m.cid != cid),
+            ServerMsg::PlayerLeft { cid } => {
+                if let Some(name) = self
+                    .members
+                    .iter()
+                    .find(|m| m.cid == cid)
+                    .map(|m| m.name.clone())
+                {
+                    self.say_as_room(format!("{name} left"), now);
+                }
+                self.members.retain(|m| m.cid != cid);
+            }
+            ServerMsg::Chat { cid, text } => {
+                let who = self
+                    .members
+                    .iter()
+                    .find(|m| m.cid == cid)
+                    .map_or_else(|| "?".to_string(), |m| m.name.clone());
+                self.push_chat(ChatLine {
+                    who: Some(who),
+                    text: clean_chat(&text),
+                    at: now,
+                });
+            }
             ServerMsg::NameChanged { cid, name } => {
+                let name = clean_name(&name);
+                // A newcomer carries a placeholder until their name arrives:
+                // that is the moment to say who joined.
+                let old = self
+                    .members
+                    .iter()
+                    .find(|m| m.cid == cid)
+                    .map(|m| m.name.clone());
+                if cid != self.my_cid
+                    && let Some(old) = old
+                {
+                    if old == format!("Player{cid}") {
+                        self.say_as_room(format!("{name} joined"), now);
+                    } else if old != name {
+                        self.say_as_room(format!("{old} is now {name}"), now);
+                    }
+                }
                 if let Some(member) = self.member_mut(cid) {
-                    member.name = clean_name(&name);
+                    member.name = name;
                 }
             }
             ServerMsg::RoundStart { seed, gid } => {
                 for member in &mut self.members {
-                    member.playing = true;
+                    member.playing = !member.spectator;
                     member.place = 0;
                     member.matrix = None;
                     member.red_bar = 0;
@@ -354,28 +505,37 @@ impl NetRoom {
                 }
                 self.round_running = true;
                 self.notice = None;
-                let mut session = NetSessionState::new(seed);
-                session.arm_countdown(now);
-                session.state.garbage_delay_ms = self.conf.g_delay_ms;
-                self.game = Some(NetGame {
-                    session,
-                    input: InputState::new(
-                        InputConfig {
-                            das_ms: config.das_ms,
-                            arr_ms: config.arr_ms,
-                            dcd_ms: config.dcd_ms,
-                            frame_hz: config.ref_hz,
-                        },
-                        config.key_bindings,
-                    ),
-                    fx: GameFx::new(FxLevel::from_setting(config.effects), config.shake_pct, now),
-                    last_hit: None,
-                    gid,
-                    target: 0,
-                    next_target_at: now,
-                    last_snapshot: None,
-                    snapshot_pieces: 0,
-                });
+                if self.spectating() {
+                    // Watching: no board of our own this round.
+                    self.game = None;
+                } else {
+                    let mut session = NetSessionState::new(seed);
+                    session.arm_countdown(now);
+                    session.state.garbage_delay_ms = self.conf.g_delay_ms;
+                    self.game = Some(NetGame {
+                        session,
+                        input: InputState::new(
+                            InputConfig {
+                                das_ms: config.das_ms,
+                                arr_ms: config.arr_ms,
+                                dcd_ms: config.dcd_ms,
+                                frame_hz: config.ref_hz,
+                            },
+                            config.key_bindings,
+                        ),
+                        fx: GameFx::new(
+                            FxLevel::from_setting(config.effects),
+                            config.shake_pct,
+                            now,
+                        ),
+                        last_hit: None,
+                        gid,
+                        target: 0,
+                        next_target_at: now,
+                        last_snapshot: None,
+                        snapshot_pieces: 0,
+                    });
+                }
                 event = Some(RoomEvent::RoundStarted);
             }
             ServerMsg::PlayerOut { cid, place } => {

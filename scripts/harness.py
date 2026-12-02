@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 
 CSI = re.compile(r"\x1b\[([0-9;:?<>=]*)([ -/]*)([@-~])")
+UNFINISHED = re.compile(r"\x1b(\[[0-9;:?<>=]*[ -/]*)?")
 GARBAGE = (153, 153, 153)
 
 
@@ -110,8 +111,10 @@ class App:
             if c == "\x1b":
                 m = CSI.match(s, i)
                 if not m:
-                    if len(s) - i < 24 and not re.match(r"\x1b[^\[]", s[i:i + 2]):
-                        self.pending = s[i:]          # an unfinished sequence
+                    # Cut off by the end of this read (colour sequences run to 40
+                    # characters): keep it for the next one.
+                    if UNFINISHED.fullmatch(s, i):
+                        self.pending = s[i:]
                         return
                     i += 2
                     continue

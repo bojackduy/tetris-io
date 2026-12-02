@@ -10,8 +10,8 @@ use crate::adapters::menu::{MenuAnim, flash_slab, render_menu};
 use crate::adapters::net::parse_endpoint;
 use crate::adapters::net::wire::{NAME_MAX_CHARS, clean_name};
 use crate::adapters::render::{
-    OpponentSlot, RenderContext, ResultsView, VersusView, render_game, render_game_over,
-    render_pause, render_results_overlay, render_versus,
+    ChatRow, OpponentSlot, RenderContext, ResultsView, VersusView, render_chat_row, render_game,
+    render_game_over, render_pause, render_results_overlay, render_versus, render_watch,
 };
 use crate::adapters::screens::{
     LobbyPlayer, LobbyView, SaveView, ScoreRow, ScreenAnim, SettingRow, render_high_scores,
@@ -25,8 +25,8 @@ use crate::domain::rng::random_seed;
 use crate::domain::rules::RulesConfig;
 use crossterm::ExecutableCommand;
 use crossterm::event::{
-    self, DisableFocusChange, EnableFocusChange, Event as CrosstermEvent, KeyCode, KeyEventKind,
-    KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    self, DisableFocusChange, EnableFocusChange, Event as CrosstermEvent, KeyCode, KeyEvent,
+    KeyEventKind, KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
     PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{
@@ -395,6 +395,27 @@ pub fn run() -> io::Result<()> {
                     session.input.handle_event(ev, now, &mut commands);
                 }
                 Screen::NetPlaying => {
+                    // The open chat field takes every key; the piece keeps falling.
+                    if let CrosstermEvent::Key(key) = ev
+                        && net.as_mut().is_some_and(|room| chat_key(room, key))
+                    {
+                        continue;
+                    }
+                    // Enter opens the chat, and so does T unless a game key uses it.
+                    if let CrosstermEvent::Key(key) = ev
+                        && matches!(key.kind, KeyEventKind::Press)
+                        && let Some(room) = net.as_mut()
+                        && (matches!(key.code, KeyCode::Enter)
+                            || (matches!(key.code, KeyCode::Char('t' | 'T'))
+                                && !config.key_bindings.uses(KeyCode::Char('t'))))
+                    {
+                        room.open_chat();
+                        if let Some(game) = room.game.as_mut() {
+                            // Keys held when the field opens must not stay held.
+                            game.input.clear_motion();
+                        }
+                        continue;
+                    }
                     // No pause in a live round (as in Jstris): Esc leaves the room.
                     if let CrosstermEvent::Key(key) = ev
                         && matches!(key.kind, KeyEventKind::Press)
@@ -651,6 +672,9 @@ pub fn run() -> io::Result<()> {
                     let CrosstermEvent::Key(key) = ev else {
                         continue;
                     };
+                    if net.as_mut().is_some_and(|room| chat_key(room, key)) {
+                        continue;
+                    }
                     if !matches!(key.kind, KeyEventKind::Press) {
                         continue;
                     }
@@ -696,6 +720,16 @@ pub fn run() -> io::Result<()> {
                                 name_input.clone_from(player_name);
                                 *renaming = true;
                             }
+                            KeyCode::Char('t' | 'T') => {
+                                if let Some(room) = net.as_mut() {
+                                    room.open_chat();
+                                }
+                            }
+                            KeyCode::Char('s' | 'S') => {
+                                if let Some(room) = net.as_ref() {
+                                    room.toggle_spectating();
+                                }
+                            }
                             KeyCode::Char('b' | 'B') => {
                                 if let Some(room) = net.as_mut() {
                                     room.add_bot(config);
@@ -723,7 +757,16 @@ pub fn run() -> io::Result<()> {
                 }
                 Screen::NetOver { selected } => {
                     if let CrosstermEvent::Key(key) = ev {
+                        if net.as_mut().is_some_and(|room| chat_key(room, key)) {
+                            continue;
+                        }
                         if !is_press_or_repeat(key.kind) {
+                            continue;
+                        }
+                        if matches!(key.code, KeyCode::Char('t' | 'T')) {
+                            if let Some(room) = net.as_mut() {
+                                room.open_chat();
+                            }
                             continue;
                         }
                         match reduce_net_over_input(
@@ -925,6 +968,16 @@ pub fn run() -> io::Result<()> {
                 *net = None;
                 state.join_error = Some(reason).filter(|reason| !reason.is_empty());
                 state.screen = Screen::NetJoinInput;
+            }
+            // Joined while a round is running: watch it instead of a lobby that
+            // only says "wait".
+            if matches!(state.screen, Screen::NetLobby { renaming: false })
+                && net
+                    .as_ref()
+                    .is_some_and(|room| room.watching() && room.chat_input.is_none())
+            {
+                state.screen = Screen::NetPlaying;
+                dirty = true;
             }
 
             if matches!(state.screen, Screen::NetPlaying)
@@ -1150,7 +1203,13 @@ pub fn run() -> io::Result<()> {
                                 wins: member.wins,
                                 host: member.cid == room.host,
                                 you: member.cid == room.my_cid,
+                                spectator: member.spectator,
                             })
+                            .collect();
+                        let chat: Vec<(Option<&str>, &str)> = room
+                            .chat
+                            .iter()
+                            .map(|line| (line.who.as_deref(), line.text.as_str()))
                             .collect();
                         let view = LobbyView {
                             connected: room.connected,
@@ -1165,50 +1224,62 @@ pub fn run() -> io::Result<()> {
                             last_winner: room.results.first().map(|row| row.name.as_str()),
                             notice: room.notice.as_deref(),
                             renaming: renaming.then_some(app.name_input.as_str()),
+                            chat: &chat,
+                            chat_input: room.chat_input.as_deref(),
                         };
                         render_lobby(f, &view, anim);
                     }
                 }
                 Screen::NetPlaying => {
-                    if let Some(room) = &app.net
-                        && let Some(game) = &room.game
-                    {
-                        let slots = opponent_slots(room, game, now);
-                        let view = VersusView {
-                            slots: &slots,
-                            place: room.me().map_or(0, |me| me.place),
+                    if let Some(room) = &app.net {
+                        let chat_at = if let Some(game) = &room.game {
+                            let slots = opponent_slots(room, game, now);
+                            let view = VersusView {
+                                slots: &slots,
+                                place: room.me().map_or(0, |me| me.place),
+                            };
+                            let ready = game.session.ready_go(now);
+                            let mut ctx = net_render_ctx(&app.config, game, now);
+                            ctx.hide_active = ready.is_some();
+                            let rects = render_versus(f, &game.session.state, ctx, view);
+                            game.fx
+                                .draw(f.buffer_mut(), &rects, &game.session.state, now);
+                            if let Some((phase, age)) = ready {
+                                draw_ready_go(
+                                    f.buffer_mut(),
+                                    rects.board,
+                                    phase,
+                                    age.as_secs_f64(),
+                                    level,
+                                );
+                            }
+                            rects.status
+                        } else {
+                            // Watching: everyone's board, none of our own.
+                            render_watch(f, &watch_slots(room, now), room.spectating())
                         };
-                        let ready = game.session.ready_go(now);
-                        let mut ctx = net_render_ctx(&app.config, game, now);
-                        ctx.hide_active = ready.is_some();
-                        let rects = render_versus(f, &game.session.state, ctx, view);
-                        game.fx
-                            .draw(f.buffer_mut(), &rects, &game.session.state, now);
-                        if let Some((phase, age)) = ready {
-                            draw_ready_go(
-                                f.buffer_mut(),
-                                rects.board,
-                                phase,
-                                age.as_secs_f64(),
-                                level,
-                            );
+                        if let Some(row) = chat_row(room, now) {
+                            render_chat_row(f, chat_at, row);
                         }
                     }
                 }
                 Screen::NetOver { selected } => {
-                    if let Some(room) = &app.net
-                        && let Some(game) = &room.game
-                    {
-                        let slots = opponent_slots(room, game, now);
-                        let view = VersusView {
-                            slots: &slots,
-                            place: 0,
+                    if let Some(room) = &app.net {
+                        let chat_at = if let Some(game) = &room.game {
+                            let slots = opponent_slots(room, game, now);
+                            let view = VersusView {
+                                slots: &slots,
+                                place: 0,
+                            };
+                            let ctx = net_render_ctx(&app.config, game, now);
+                            let rects = render_versus(f, &game.session.state, ctx, view);
+                            // Confetti falls behind the results table, not through it.
+                            game.fx
+                                .draw(f.buffer_mut(), &rects, &game.session.state, now);
+                            rects.status
+                        } else {
+                            render_watch(f, &watch_slots(room, now), room.spectating())
                         };
-                        let ctx = net_render_ctx(&app.config, game, now);
-                        let rects = render_versus(f, &game.session.state, ctx, view);
-                        // Confetti falls behind the results table, not through it.
-                        game.fx
-                            .draw(f.buffer_mut(), &rects, &game.session.state, now);
                         render_results_overlay(
                             f,
                             ResultsView {
@@ -1218,6 +1289,9 @@ pub fn run() -> io::Result<()> {
                                 items: &NET_OVER_ITEMS,
                             },
                         );
+                        if let Some(row) = chat_row(room, now) {
+                            render_chat_row(f, chat_at, row);
+                        }
                     }
                 }
                 Screen::Paused { selected } => {
@@ -1322,6 +1396,54 @@ fn opponent_slots<'a>(room: &'a NetRoom, game: &NetGame, now: Instant) -> Vec<Op
             targeted: !game.finished() && member.cid == game.target,
         })
         .collect()
+}
+
+/// Keys for the room's chat field. True when the key belonged to the field
+/// (it is open), so nothing else may act on it.
+fn chat_key(room: &mut NetRoom, key: KeyEvent) -> bool {
+    if room.chat_input.is_none() {
+        return false;
+    }
+    if is_press_or_repeat(key.kind) {
+        match key.code {
+            KeyCode::Enter => room.chat_send(),
+            KeyCode::Esc => room.chat_input = None,
+            KeyCode::Backspace => room.chat_backspace(),
+            KeyCode::Char(c) => room.chat_type(c),
+            _ => {}
+        }
+    }
+    true
+}
+
+/// The boards a watcher sees: everyone in the round, nobody targeted.
+fn watch_slots(room: &NetRoom, now: Instant) -> Vec<OpponentSlot<'_>> {
+    room.opponents()
+        .map(|member| OpponentSlot {
+            hit: 0.0,
+            place_fresh: member
+                .out_at
+                .is_some_and(|at| now.duration_since(at).as_secs_f32() < 0.25),
+            name: &member.name,
+            matrix: member.matrix.as_ref(),
+            red_bar: member.red_bar,
+            playing: member.playing,
+            place: member.place,
+            targeted: false,
+        })
+        .collect()
+}
+
+/// What the chat row of a round shows right now: the field while typing,
+/// else the newest line while it is fresh.
+fn chat_row(room: &NetRoom, now: Instant) -> Option<ChatRow<'_>> {
+    if let Some(text) = room.chat_input.as_deref() {
+        return Some(ChatRow::Typing(text));
+    }
+    room.fresh_chat(now).map(|line| ChatRow::Said {
+        who: line.who.as_deref(),
+        text: &line.text,
+    })
 }
 
 /// The highlighted entry of screens that have one.

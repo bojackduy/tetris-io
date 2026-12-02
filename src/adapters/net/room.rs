@@ -7,7 +7,7 @@ use crate::domain::timing::READY_GO_MS;
 
 use super::wire::{
     APP_VERSION, ClientMsg, PROTOCOL_VERSION, PlayerInfo, ResultRow, RoomConf, ServerMsg,
-    clean_name,
+    clean_chat, clean_name,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +39,8 @@ struct Member {
     name: String,
     rc: u8,
     wins: u32,
+    /// Watches rounds instead of playing them.
+    spectator: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -109,6 +111,7 @@ impl Room {
             name: member.name.clone(),
             rc: member.rc,
             wins: member.wins,
+            spectator: member.spectator,
             playing: round.is_some_and(|r| r.alive.contains(&cid)),
             place: round
                 .and_then(|r| r.finished.iter().find(|f| f.0 == cid))
@@ -156,6 +159,7 @@ impl Room {
                 name: format!("Player{cid}"),
                 rc,
                 wins: 0,
+                spectator: false,
             },
         );
         if owner || (self.host == 0 && !self.reserved_host) {
@@ -256,6 +260,20 @@ impl Room {
                 vec![all(ServerMsg::NameChanged { cid, name })]
             }
             ClientMsg::Start => self.start(cid, now_ms),
+            ClientMsg::Chat { text } => {
+                let text = clean_chat(&text);
+                if text.is_empty() {
+                    return Vec::new();
+                }
+                vec![all(ServerMsg::Chat { cid, text })]
+            }
+            // Takes effect from the next round: a round in progress keeps its players.
+            ClientMsg::Spectate { on } => {
+                if let Some(member) = self.members.get_mut(&cid) {
+                    member.spectator = on;
+                }
+                vec![all(self.room_state())]
+            }
             ClientMsg::GameOver { gid, pieces } => {
                 if gid != self.gid {
                     return Vec::new();
@@ -328,10 +346,16 @@ impl Room {
         if self.round.is_some() {
             return refuse("Round already running");
         }
-        if self.members.len() < 2 {
+        // Members who watch do not play, and do not count.
+        let mut alive: Vec<(u8, u32)> = self
+            .members
+            .iter()
+            .filter(|(_, m)| !m.spectator)
+            .map(|(cid, m)| (m.rc, *cid))
+            .collect();
+        if alive.len() < 2 {
             return refuse("Need at least 2 players");
         }
-        let mut alive: Vec<(u8, u32)> = self.members.iter().map(|(cid, m)| (m.rc, *cid)).collect();
         alive.sort_unstable();
         let alive: Vec<u32> = alive.into_iter().map(|(_, cid)| cid).collect();
         self.gid += 1;
@@ -349,10 +373,14 @@ impl Room {
         seed = (seed ^ (seed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         seed = (seed ^ (seed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         seed ^= seed >> 31;
-        vec![all(ServerMsg::RoundStart {
-            seed,
-            gid: self.gid,
-        })]
+        // The state after the start says who plays and who watches.
+        vec![
+            all(ServerMsg::RoundStart {
+                seed,
+                gid: self.gid,
+            }),
+            all(self.room_state()),
+        ]
     }
 
     /// Jstris "targets" mode: the attack goes to the sender's chosen target, or to

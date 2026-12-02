@@ -31,7 +31,7 @@ Binaries for macOS, Linux and Windows are on the
 | | |
 | --- | --- |
 | **Solo** | Endless, Blitz, 40 Lines, Cheese Race |
-| **Multiplayer** | Rooms for 2 to 12 players on your network or through a tunnel URL, with Jstris's garbage rules |
+| **Multiplayer** | Rooms for 2 to 12 players on your network or through a tunnel URL, with Jstris's garbage rules, chat, and watching |
 | **Bots** | Press `B` in a room you host to add a computer player, at one of four speeds |
 | **Handling** | Jstris's DAS 133 ms and ARR 10 ms, measured against the real site; every game key can be rebound |
 | **Rules** | 7-bag, hold, five next pieces, kicks with 180° rotation, T-spins, back-to-back, combos, perfect clears |
@@ -55,8 +55,9 @@ Binaries for macOS, Linux and Windows are on the
 | Restart | `R` | | |
 | Back to the menu | `Q` | | |
 
-Game keys are changed in Settings. In a room you host: `B` adds a bot, `←` `→` pick its
-speed, `X` removes the last one, `Enter` starts the round.
+Game keys are changed in Settings. In a room: `T` chats (`Enter` too during a round) and
+`S` switches between playing and watching. The host also has `B` to add a bot, `←` `→`
+for its speed, `X` to remove the last one and `Enter` to start the round.
 
 ## More
 

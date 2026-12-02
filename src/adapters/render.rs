@@ -1085,6 +1085,140 @@ pub fn render_versus(
     game_rects(main)
 }
 
+/// The room as someone who is not playing sees it: every contestant's board
+/// and no board of their own. Returns the bottom row, where chat goes.
+pub fn render_watch(frame: &mut Frame, slots: &[OpponentSlot], spectating: bool) -> Rect {
+    let area = frame.area();
+    frame.render_widget(Clear, area);
+    if area.height < 4 || area.width < 24 {
+        return Rect::default();
+    }
+    let row = |y: u16| Rect {
+        y,
+        height: 1,
+        ..area
+    };
+    let playing = slots.iter().filter(|slot| slot.playing).count();
+    let dim = Style::default().fg(Color::DarkGray);
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(
+                " WATCHING ",
+                Style::default()
+                    .fg(Color::Rgb(12, 12, 16))
+                    .bg(rgb(ACCENT_HOST))
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!("  {playing} of {} still playing", slots.len()), dim),
+        ])),
+        row(area.y),
+    );
+
+    let field_h = area.height - 2;
+    let grid = slot_grid(slots.len(), area.width, field_h);
+    let (slot_w, slot_h) = grid.slot_size();
+    let x0 = area.x + area.width.saturating_sub(grid.width()) / 2;
+    for (index, slot) in slots.iter().take(grid.shown).enumerate() {
+        let (r, c) = (index as u16 / grid.cols, index as u16 % grid.cols);
+        let rect = Rect {
+            x: x0 + c * (slot_w + SLOT_GAP),
+            y: area.y + 1 + r * slot_h,
+            width: slot_w,
+            height: slot_h,
+        };
+        if rect.right() <= area.right() && rect.bottom() < area.bottom() {
+            render_slot(frame, rect, slot, grid.big);
+        }
+    }
+
+    let hidden = slots.len() - grid.shown.min(slots.len());
+    let why = if spectating {
+        "You are watching: press S in the lobby to play again"
+    } else {
+        "You joined during this round and play the next one"
+    };
+    let more = if hidden > 0 {
+        format!("+{hidden} more   ")
+    } else {
+        String::new()
+    };
+    let footer = row(area.bottom() - 1);
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            format!(" {more}{why}   T chat  Esc leave"),
+            dim,
+        )),
+        footer,
+    );
+    footer
+}
+
+/// What the chat row of a round shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatRow<'a> {
+    /// The message being typed.
+    Typing(&'a str),
+    /// The newest line: someone's, or the room's own when `who` is `None`.
+    Said { who: Option<&'a str>, text: &'a str },
+}
+
+/// One row of chat over the status row `at` (or the last row of the screen
+/// when there is none): the newest line for a few seconds, or the field.
+pub fn render_chat_row(frame: &mut Frame, at: Rect, chat: ChatRow) {
+    let area = frame.area();
+    if area.height == 0 || area.width < 12 {
+        return;
+    }
+    let y = if at.height > 0 {
+        at.y
+    } else {
+        area.bottom() - 1
+    };
+    let row = Rect {
+        y,
+        height: 1,
+        ..area
+    };
+    frame.render_widget(Clear, row);
+    let tag = |label: &'static str| {
+        Span::styled(
+            label,
+            Style::default()
+                .fg(Color::Rgb(12, 12, 16))
+                .bg(rgb(ACCENT_HOST))
+                .add_modifier(Modifier::BOLD),
+        )
+    };
+    let white = Style::default().fg(Color::White);
+    let dim = Style::default().fg(Color::DarkGray);
+    let line = match chat {
+        ChatRow::Typing(text) => {
+            let hint = "  ⏎ send  Esc cancel";
+            // Keep the end of a long message in view: that is where the cursor is.
+            let room = usize::from(row.width).saturating_sub(8 + hint.chars().count());
+            let skip = text.chars().count().saturating_sub(room);
+            let shown: String = text.chars().skip(skip).collect();
+            Line::from(vec![
+                tag(" SAY "),
+                Span::styled(format!(" {shown}▌"), white.add_modifier(Modifier::BOLD)),
+                Span::styled(hint, dim),
+            ])
+        }
+        ChatRow::Said {
+            who: Some(who),
+            text,
+        } => Line::from(vec![
+            tag(" CHAT "),
+            Span::styled(format!(" {who}: "), white.add_modifier(Modifier::BOLD)),
+            Span::styled(text.to_string(), white),
+        ]),
+        ChatRow::Said { who: None, text } => {
+            Line::from(vec![tag(" CHAT "), Span::styled(format!(" {text}"), dim)])
+        }
+    };
+    frame.render_widget(Paragraph::new(line), row);
+}
+
 fn result_time(secs: f64) -> String {
     if secs < 0.0 {
         "left".to_string()
