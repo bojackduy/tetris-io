@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use tetris_io::application::practice::{
-    Drill, Goal, Hint, MISSED_PAUSE_MS, MISSES_BEFORE_HINT, Pack, Phase, PracticeRun,
-    SOLVED_PAUSE_MS, Verdict, generate, judge,
+    CATALOG, Category, Drill, Goal, Hint, MISSED_PAUSE_MS, MISSES_BEFORE_HINT, Pack, Phase,
+    PracticeRun, SOLVED_PAUSE_MS, Verdict, filter_catalog, generate, judge, judge_step,
 };
 use tetris_io::domain::board::{BOARD_HEIGHT, Board};
 use tetris_io::domain::command::Command;
@@ -41,6 +41,7 @@ fn route_to(state: &GameState, piece: Piece) -> Option<Route> {
 fn play_solution(drill: &Drill) -> Vec<Verdict> {
     let mut state = drill.state();
     let mut verdicts = Vec::new();
+    let mut progress = 0;
     for planned in &drill.solution {
         if state.active.kind != planned.kind {
             step(&mut state, PLAIN, 0, &[Command::Hold], false);
@@ -52,7 +53,12 @@ fn play_solution(drill: &Drill) -> Vec<Verdict> {
         let route = route_to(&state, *planned)
             .unwrap_or_else(|| panic!("the planned place can be reached: {drill:?}"));
         play(&mut state, &route);
-        verdicts.push(judge(drill.goal, &state));
+        verdicts.push(judge_step(
+            drill.goal,
+            &drill.solution,
+            &state,
+            &mut progress,
+        ));
     }
     verdicts
 }
@@ -71,31 +77,55 @@ fn has_full_row(board: &Board) -> bool {
         .any(|row| row.iter().all(Option::is_some))
 }
 
+const PROCEDURAL_PACKS: [Pack; 5] = [
+    Pack::TSpinDouble,
+    Pack::TSpinTriple,
+    Pack::Kicks,
+    Pack::PerfectClear,
+    Pack::FourWide,
+];
+
 #[test]
-fn every_drill_is_solved_by_its_own_solution_and_not_before_the_last_piece() {
-    for pack in Pack::ALL {
-        for drill in drills(pack) {
-            assert_ne!(drill.pack, Pack::Mixed, "a drill knows its real pack");
+fn every_drill_in_every_catalog_pack_solves_cleanly() {
+    for info in CATALOG {
+        let count = if PROCEDURAL_PACKS.contains(&info.pack) {
+            80
+        } else {
+            10
+        };
+        for seed in 0..count {
+            let drill = generate(info.pack, &mut StdRng::seed_from_u64(seed));
+            assert!(
+                !matches!(drill.pack, Pack::Mixed | Pack::PracticalOpeners),
+                "a drill knows its real pack"
+            );
             assert!(!drill.pieces.is_empty() && drill.pieces.len() == drill.solution.len());
             assert!(!has_full_row(&drill.board), "no row starts full: {drill:?}");
-            let top = (0..BOARD_HEIGHT)
-                .find(|y| drill.board.cells()[*y].iter().any(Option::is_some))
-                .expect("a drill has a field");
-            assert!(top >= 6, "room above the field for the piece: {drill:?}");
+            if let Some(top) =
+                (0..BOARD_HEIGHT).find(|y| drill.board.cells()[*y].iter().any(Option::is_some))
+            {
+                assert!(top >= 6, "room above the field for the piece: {drill:?}");
+            }
             let verdicts = play_solution(&drill);
             let (last, earlier) = verdicts.split_last().expect("placements");
-            assert_eq!(*last, Verdict::Solved, "{drill:?}");
+            assert_eq!(
+                *last,
+                Verdict::Solved,
+                "{:?} seed={seed}: {drill:?}",
+                info.pack
+            );
             assert!(
                 earlier.iter().all(|verdict| *verdict == Verdict::Open),
-                "{verdicts:?} {drill:?}"
+                "{:?} seed={seed}: {verdicts:?}",
+                info.pack
             );
         }
     }
 }
 
 #[test]
-fn every_pack_makes_many_different_drills() {
-    for pack in Pack::ALL {
+fn every_procedural_pack_makes_many_different_drills_and_catalog_covers_all_categories() {
+    for pack in PROCEDURAL_PACKS {
         let mut seen: Vec<String> = drills(pack)
             .map(|drill| format!("{:?}{:?}", drill.board.cells(), drill.pieces))
             .collect();
@@ -107,13 +137,23 @@ fn every_pack_makes_many_different_drills() {
             seen.len()
         );
     }
-    // Mixed draws on every other pack.
-    let mut packs: Vec<&str> = drills(Pack::Mixed)
-        .map(|drill| drill.pack.label())
+    // Every category has entries and search finds by label, category or keyword.
+    for cat in Category::ALL {
+        let hits = filter_catalog(cat.label());
+        assert!(!hits.is_empty(), "empty category {cat:?}");
+    }
+    assert!(filter_catalog("tki").iter().any(|i| i.pack == Pack::Tki));
+    assert!(filter_catalog("stsd").iter().any(|i| i.pack == Pack::Stsd));
+    assert!(filter_catalog("finesse").len() >= 2);
+    assert!(filter_catalog("zzznomatch").is_empty());
+
+    // Mixed draws from many packs across all categories.
+    let mut mixed_cats: Vec<Category> = drills(Pack::Mixed)
+        .map(|drill| drill.pack.category())
         .collect();
-    packs.sort_unstable();
-    packs.dedup();
-    assert_eq!(packs.len(), Pack::ALL.len() - 1, "{packs:?}");
+    mixed_cats.sort_by_key(|c| *c as u8);
+    mixed_cats.dedup();
+    assert_eq!(mixed_cats.len(), Category::ALL.len());
 }
 
 /// Every game that can follow from `state` by playing its pieces in any way

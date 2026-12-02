@@ -703,7 +703,7 @@ fn a_screen_change_dissolves_from_the_old_frame_to_the_new_one() {
 
 fn menu(size: (u16, u16), selected: usize, anim: MenuAnim) -> (Vec<String>, Buffer, Rect) {
     let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).expect("terminal");
-    let items = menu_items(150, 40, 10, tetris_io::application::practice::Pack::Kicks);
+    let items = menu_items(150, 40, 10);
     let mut slab = Rect::default();
     terminal
         .draw(|f| slab = render_menu(f, &items, selected, anim))
@@ -766,19 +766,10 @@ fn the_menu_at_rest_lists_every_entry_and_opens_the_selected_one() {
         lines[usize::from(slab.y + 2)].contains("◂ 2:30 ▸"),
         "adjustable value with arrows"
     );
-    // Practice names its pack in words: the arrows change it, nothing is typed.
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("PRACTICE") && l.trim_end().ends_with("Kicks")),
-        "the pack shows on the closed entry"
-    );
+    // Practice opens its own browser screen on Enter (no inline cycle value).
     let (practice, _, slab) = menu((80, 24), 4, MenuAnim::still(4));
     let how = &practice[usize::from(slab.y + 2)];
-    assert!(
-        how.contains("◂ Kicks ▸   ⏎ play") && !how.contains("type a number"),
-        "{how}"
-    );
+    assert!(how.contains("⏎ select"), "{how}");
     assert!(
         lines
             .iter()

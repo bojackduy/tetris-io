@@ -230,7 +230,7 @@ fn render_status_bar(frame: &mut Frame, area: Rect, ctx: RenderContext) {
                 "Esc: Leave room   ".to_string()
             } else if ctx.mode_label == "PRACTICE" {
                 format!(
-                    "{}: Retry  Tab: Skip  P/Esc: Pause   ",
+                    "{}: Retry  H: Hint  Tab: Skip  P/Esc: Pause   ",
                     keycode_label(ctx.restart_key)
                 )
             } else {
@@ -254,9 +254,13 @@ pub struct PracticeView<'a> {
     pub note: [&'a str; 2],
     /// Solved (`true`) or missed (`false`), while a result is up.
     pub result: Option<bool>,
+    /// True when a finesse drill failed because extra keys were pressed.
+    pub finesse_fault: bool,
+    /// True for finesse drills, where the outline is the target itself.
+    pub is_finesse: bool,
     /// The solution starts with the hold.
     pub hold_first: bool,
-    /// Where the piece in play goes, for a player who keeps missing.
+    /// Where the piece in play goes, for a player who keeps missing (or Finesse).
     pub hint: Option<[(i32, i32); 4]>,
     pub solved: u32,
     pub streak: u32,
@@ -299,6 +303,10 @@ pub fn render_practice(
             Span::styled("✓ SOLVED", coloured(Color::Rgb(89, 177, 1))),
             Span::styled("next one coming", dim),
         ),
+        Some(false) if view.finesse_fault => (
+            Span::styled("✗ EXTRA KEYS", coloured(Color::Rgb(215, 15, 55))),
+            Span::styled("try 0 faults", dim),
+        ),
         Some(false) => (
             Span::styled("✗ MISSED", coloured(Color::Rgb(215, 15, 55))),
             Span::styled("same one again", dim),
@@ -307,7 +315,7 @@ pub fn render_practice(
             Span::styled("hold first", coloured(HINT_GOLD)),
             Span::styled("the other piece", dim),
         ),
-        None if view.hint.is_some() => (
+        None if view.hint.is_some() && !view.is_finesse => (
             Span::styled("it goes where", coloured(HINT_GOLD)),
             Span::styled("the outline is", dim),
         ),

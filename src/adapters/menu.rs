@@ -55,7 +55,7 @@ const SLABS: [Slab; 10] = [
     Slab {
         code: "PRAC",
         title: "PRACTICE",
-        blurb: "drills that only the right technique solves",
+        blurb: "drills for modern tetris techniques",
         color: ACCENT_PRACTICE,
         group: 0,
     },
@@ -148,10 +148,6 @@ impl MenuAnim {
 
 /// Splits "Blitz     2:00" into the label and its adjustable value.
 fn item_value(item: &str) -> Option<&str> {
-    // Practice names its pack, in words.
-    if let Some(pack) = item.strip_prefix("Practice") {
-        return Some(pack.trim()).filter(|pack| !pack.is_empty());
-    }
     let last = item.split_whitespace().last()?;
     // A trailing `_` marks a value that is being typed.
     let digits = last.strip_suffix('_').unwrap_or(last);

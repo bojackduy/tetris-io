@@ -1,9 +1,9 @@
-//! Prints sample drills: `cargo run --release --example drills -- <pack 0-5> <count> [seed]`.
+//! Prints sample drills: `cargo run --release --example drills -- <pack-index> <count> [seed]`.
 use std::time::Instant;
 
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use tetris_io::application::practice::{Pack, generate};
+use tetris_io::application::practice::{CATALOG, generate};
 use tetris_io::domain::board::BOARD_HEIGHT;
 
 fn main() {
@@ -11,7 +11,7 @@ fn main() {
         .skip(1)
         .filter_map(|a| a.parse().ok())
         .collect();
-    let pack = Pack::ALL[args.first().copied().unwrap_or(0) as usize % Pack::ALL.len()];
+    let pack = CATALOG[args.first().copied().unwrap_or(0) as usize % CATALOG.len()].pack;
     let count = args.get(1).copied().unwrap_or(4);
     let mut rng = StdRng::seed_from_u64(args.get(2).copied().unwrap_or(1));
     let mut slowest = 0.0f64;

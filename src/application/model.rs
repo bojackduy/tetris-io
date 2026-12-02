@@ -30,7 +30,9 @@ pub struct AppState {
     pub blitz_duration_secs: u64,
     pub forty_lines_target: u32,
     pub cheese_target: u32,
-    /// The drills the Practice entry starts.
+    /// Search filter typed in the Practice browser.
+    pub practice_search: String,
+    /// Last launched Practice pack.
     pub practice_pack: Pack,
     /// Digits being typed onto the selected menu entry.
     pub menu_number: Option<String>,
@@ -49,7 +51,8 @@ impl Default for AppState {
             blitz_duration_secs: BLITZ_DEFAULT_SECS,
             forty_lines_target: FORTY_LINES_DEFAULT_TARGET,
             cheese_target: CHEESE_DEFAULT_TARGET,
-            practice_pack: Pack::TSpinDouble,
+            practice_search: String::new(),
+            practice_pack: Pack::Tki,
             menu_number: None,
             exit: false,
         }

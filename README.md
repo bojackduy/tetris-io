@@ -31,7 +31,7 @@ Binaries for macOS, Linux and Windows are on the
 | | |
 | --- | --- |
 | **Solo** | Endless, Blitz, 40 Lines, Cheese Race |
-| **Practice** | Drills for T-spin doubles and triples, kicks, perfect clears and 4-wide combos. Generated, so they do not repeat, and each is solved only by its technique |
+| **Practice** | Searchable catalog of 60 modern Tetris drills across 7 categories (Openers, Methods, Mid-Game, Stacking, Perfect Clears, SRS, Misc) |
 | **Multiplayer** | Rooms for 2 to 12 players on your network or through a tunnel URL, with Jstris's garbage rules, chat, and watching |
 | **Bots** | Press `B` in a room you host to add a computer player, at one of four speeds |
 | **Handling** | Jstris's DAS 133 ms and ARR 10 ms, measured against the real site; every game key can be rebound |
@@ -63,7 +63,7 @@ Binaries for macOS, Linux and Windows are on the
 Game keys are changed in Settings. In a room: `T` chats (`Enter` too during a round) and
 `S` switches between playing and watching. The host also has `B` to add a bot, `←` `→`
 for its speed, `X` to remove the last one and `Enter` to start the round. In Practice:
-`R` retries the drill and `Tab` skips it.
+`H` toggles the outline hint, `R` retries the drill, and `Tab` skips it.
 
 ## More
 

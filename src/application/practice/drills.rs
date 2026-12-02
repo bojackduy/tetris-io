@@ -1,5 +1,5 @@
-//! Builds drills. Each is put together around its answer and then played
-//! through the real rules, so whatever is handed out can be solved.
+//! Builds drills. Procedural generators build positions around their answer
+//! and verify them through the real rules; named setups come from `blueprints`.
 
 use rand::RngExt;
 use rand::rngs::StdRng;
@@ -10,7 +10,8 @@ use crate::domain::piece::{Piece, PieceType, Rotation};
 use crate::domain::reach::{Route, play, routes};
 use crate::domain::state::{GameState, Spin};
 
-use super::{Drill, Goal, Pack};
+use super::blueprints;
+use super::{CATALOG, Category, Drill, Goal, Pack};
 
 const WIDTH: i32 = BOARD_WIDTH as i32;
 /// Board row of the floor.
@@ -23,20 +24,57 @@ const TRIES: usize = 20_000;
 /// A new drill from `pack`.
 pub fn generate(pack: Pack, rng: &mut StdRng) -> Drill {
     for _ in 0..TRIES {
-        let pack = match pack {
-            // Mixed is the last entry: any of the ones before it.
-            Pack::Mixed => Pack::ALL[rng.random_range(0..Pack::ALL.len() - 1)],
+        let actual = match pack {
+            Pack::Mixed => {
+                let choices: Vec<Pack> = CATALOG
+                    .iter()
+                    .map(|info| info.pack)
+                    .filter(|p| !matches!(p, Pack::Mixed | Pack::PracticalOpeners))
+                    .collect();
+                choices[rng.random_range(0..choices.len())]
+            }
+            Pack::PracticalOpeners => {
+                let choices: Vec<Pack> = CATALOG
+                    .iter()
+                    .filter(|info| {
+                        info.category == Category::Openers && info.pack != Pack::PracticalOpeners
+                    })
+                    .map(|info| info.pack)
+                    .collect();
+                choices[rng.random_range(0..choices.len())]
+            }
             other => other,
         };
-        let drill = match pack {
+        let drill = match actual {
             Pack::TSpinDouble => t_spin_double(rng),
             Pack::TSpinTriple => t_spin_triple(rng),
-            Pack::Kicks => kick(rng),
+            Pack::TSpinBasics => t_spin_basics(rng),
+            Pack::Kicks => kick(None, Pack::Kicks, rng),
+            Pack::JKicks => kick(Some(PieceType::J), Pack::JKicks, rng),
+            Pack::LKicks => kick(Some(PieceType::L), Pack::LKicks, rng),
+            Pack::SKicks => kick(Some(PieceType::S), Pack::SKicks, rng),
+            Pack::ZKicks => kick(Some(PieceType::Z), Pack::ZKicks, rng),
+            Pack::IKicks => kick(Some(PieceType::I), Pack::IKicks, rng),
             Pack::PerfectClear => perfect_clear(rng),
-            Pack::FourWide | Pack::Mixed => four_wide(rng),
+            Pack::FourWide => four_wide(3, Pack::FourWide, rng),
+            Pack::FourWide6 => four_wide(6, Pack::FourWide6, rng),
+            Pack::Finesse => finesse(false, rng),
+            Pack::SituationalFinesse => finesse(true, rng),
+            other => blueprints::for_pack(other, rng),
         };
         if let Some(mut drill) = drill {
-            deal_out_of_order(&mut drill.pieces, rng);
+            // Blueprints apply their own hold swap; procedural drills swap here.
+            if matches!(
+                actual,
+                Pack::TSpinDouble
+                    | Pack::TSpinTriple
+                    | Pack::TSpinBasics
+                    | Pack::PerfectClear
+                    | Pack::FourWide
+                    | Pack::FourWide6
+            ) {
+                deal_out_of_order(&mut drill.pieces, rng);
+            }
             return drill;
         }
     }
@@ -330,6 +368,39 @@ fn t_spin_drill(sketch: &Sketch, lines: u8, pack: Pack, roof: Option<Piece>) -> 
     })
 }
 
+/// T-Spin basics (SRS): ready T-Spin Single or T-Spin Double slots.
+fn t_spin_basics(rng: &mut StdRng) -> Option<Drill> {
+    let base = rng.random_range(0..=3);
+    let (low, high) = (base, base + 1);
+    let x = rng.random_range(2..=7);
+    let side = if rng.random_bool(0.5) { 1 } else { -1 };
+    let (over, entry) = (x + side, x - side);
+    let mut sketch = Sketch::default();
+    rubble(&mut sketch, base, rng);
+    if rng.random_bool(0.5) {
+        // Ready T-Spin Single: leave one extra gap on the bottom row so only
+        // the upper row clears.
+        let extra_gap = if x > 3 { 0 } else { 9 };
+        sketch.fill_row(low, &[x, extra_gap]);
+        sketch.fill_row(high, &[x - 1, x, x + 1]);
+        surface(&mut sketch, high + 1, &[x, entry, over], rng);
+        sketch.put(over, high + 1, true);
+        if sketch.height(over + side) < high + 2 {
+            sketch.set_height(over + side, high + 2);
+        }
+        t_spin_drill(&sketch, 1, Pack::TSpinBasics, None)
+    } else {
+        sketch.fill_row(low, &[x]);
+        sketch.fill_row(high, &[x - 1, x, x + 1]);
+        surface(&mut sketch, high + 1, &[x, entry, over], rng);
+        sketch.put(over, high + 1, true);
+        if sketch.height(over + side) < high + 2 {
+            sketch.set_height(over + side, high + 2);
+        }
+        t_spin_drill(&sketch, 2, Pack::TSpinBasics, None)
+    }
+}
+
 /// A T-spin double: two rows with a T-shaped gap, and a cell hanging over one
 /// side of it.
 fn t_spin_double(rng: &mut StdRng) -> Option<Drill> {
@@ -390,7 +461,7 @@ fn t_spin_triple(rng: &mut StdRng) -> Option<Drill> {
 
 /// A gap that S, Z, J, L or I only fills by turning at the last moment: the
 /// piece is cut out of a solid block, with a way in that ends one turn short.
-fn kick(rng: &mut StdRng) -> Option<Drill> {
+fn kick(only: Option<PieceType>, pack: Pack, rng: &mut StdRng) -> Option<Drill> {
     const KINDS: [PieceType; 5] = [
         PieceType::S,
         PieceType::Z,
@@ -398,7 +469,7 @@ fn kick(rng: &mut StdRng) -> Option<Drill> {
         PieceType::L,
         PieceType::I,
     ];
-    let kind = KINDS[rng.random_range(0..KINDS.len())];
+    let kind = only.unwrap_or_else(|| KINDS[rng.random_range(0..KINDS.len())]);
     let height = rng.random_range(3..=5);
     let inside = |piece: Piece| {
         cells(piece)
@@ -498,7 +569,7 @@ fn kick(rng: &mut StdRng) -> Option<Drill> {
             continue;
         }
         return Some(Drill {
-            pack: Pack::Kicks,
+            pack,
             goal: Goal::Clear {
                 lines: cleared as u8,
             },
@@ -602,9 +673,9 @@ fn perfect_clear(rng: &mut StdRng) -> Option<Drill> {
     })
 }
 
-/// A 4-wide: a well four columns across with three cells left in it, and
+/// A 4-wide: a well four columns across with `residuals` cells left in it, and
 /// pieces that each clear a line. The pieces are found by playing it.
-fn four_wide(rng: &mut StdRng) -> Option<Drill> {
+fn four_wide(residuals: usize, pack: Pack, rng: &mut StdRng) -> Option<Drill> {
     const WALLS: i32 = 13;
     let left = [0, 3, 6][rng.random_range(0..3)];
     let count: usize = rng.random_range(5..=7);
@@ -614,9 +685,16 @@ fn four_wide(rng: &mut StdRng) -> Option<Drill> {
             sketch.put(x, row, !(left..left + 4).contains(&x));
         }
     }
-    // Three cells left over in the well, on the floor or on each other.
-    for _ in 0..3 {
-        let x = left + rng.random_range(0..4);
+    // Residual cells in the well, on the floor or on each other (keep height <= 3).
+    for _ in 0..residuals {
+        let mut cols: Vec<i32> = (left..left + 4)
+            .filter(|x| (0..4).any(|row| !sketch.at(*x, row)))
+            .collect();
+        if cols.is_empty() {
+            return None;
+        }
+        cols.shuffle(rng);
+        let x = cols[0];
         let top = (0..WALLS).find(|row| !sketch.at(x, *row))?;
         sketch.put(x, top, true);
     }
@@ -650,7 +728,7 @@ fn four_wide(rng: &mut StdRng) -> Option<Drill> {
         board = after;
     }
     Some(Drill {
-        pack: Pack::FourWide,
+        pack,
         goal: Goal::Combo {
             clears: count as u8,
         },
@@ -658,6 +736,59 @@ fn four_wide(rng: &mut StdRng) -> Option<Drill> {
         board: start,
         pieces,
         solution,
+    })
+}
+
+/// Finesse: place a single piece on the highlighted target with 0 finesse faults.
+/// When `situational` is true, stepped terrain sits on the board so the player
+/// must clear it cleanly on the way to the target.
+fn finesse(situational: bool, rng: &mut StdRng) -> Option<Drill> {
+    let kind = PieceType::ALL[rng.random_range(0..PieceType::ALL.len())];
+    let mut sketch = Sketch::default();
+    if situational {
+        let mut h: i32 = rng.random_range(0..=2);
+        for x in 0..WIDTH {
+            h = (h + [-1, 0, 1][rng.random_range(0..3)]).clamp(0, 4);
+            sketch.set_height(x, h);
+        }
+        if sketch.has_full_row() {
+            sketch.put(rng.random_range(0..WIDTH), 0, false);
+        }
+        if !sketch.fits() {
+            return None;
+        }
+    }
+    let board = sketch.board();
+    // Pick a target directly hard-droppable from the sky (no overhang above
+    // any of its cells) so Jstris optimal finesse applies cleanly.
+    let mut candidates: Vec<Piece> = routes(&game(&board, &[kind]))
+        .into_iter()
+        .map(|route| route.piece)
+        .filter(|piece| {
+            cells(*piece)
+                .iter()
+                .all(|&(x, row)| (row + 1..MAX_ROWS as i32).all(|above| !sketch.at(x, above)))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let target = candidates.swap_remove(rng.random_range(0..candidates.len()));
+    Some(Drill {
+        pack: if situational {
+            Pack::SituationalFinesse
+        } else {
+            Pack::Finesse
+        },
+        goal: Goal::Finesse,
+        note: if situational {
+            ["0 extra keys on", "uneven terrain"]
+        } else {
+            ["hit the outline", "with 0 faults"]
+        },
+        board,
+        pieces: vec![kind],
+        solution: vec![target],
     })
 }
 
@@ -683,36 +814,5 @@ fn plainest(pack: Pack) -> Drill {
         board: sketch.board(),
         pieces: vec![PieceType::I],
         solution: vec![piece_on(PieceType::I, Rotation(0), 0, 3, 0)],
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use rand::SeedableRng;
-
-    use super::*;
-
-    #[test]
-    #[ignore = "a tally for tuning the generators: run with --ignored --nocapture"]
-    fn tally_of_kick_drills_by_piece() {
-        let mut rng = StdRng::seed_from_u64(1);
-        let mut made = [0u32; 7];
-        let mut lines = [[0u32; 5]; 7];
-        let tries = 40_000;
-        for _ in 0..tries {
-            if let Some(drill) = kick(&mut rng) {
-                made[drill.pieces[0].index()] += 1;
-                if let Goal::Clear { lines: n } = drill.goal {
-                    lines[drill.pieces[0].index()][usize::from(n)] += 1;
-                }
-            }
-        }
-        for kind in PieceType::ALL {
-            println!(
-                "{kind:?}: {} of {tries} tries, by lines {:?}",
-                made[kind.index()],
-                lines[kind.index()]
-            );
-        }
     }
 }

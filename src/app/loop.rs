@@ -15,9 +15,9 @@ use crate::adapters::render::{
     render_versus, render_watch,
 };
 use crate::adapters::screens::{
-    LobbyPlayer, LobbyView, SaveView, ScoreRow, ScreenAnim, SettingRow, render_high_scores,
-    render_join, render_lobby, render_name_popup, render_save_score, render_settings,
-    render_version_gap,
+    LobbyPlayer, LobbyView, PracticeMenuView, PracticeRow, SaveView, ScoreRow, ScreenAnim,
+    SettingRow, render_high_scores, render_join, render_lobby, render_name_popup,
+    render_practice_menu, render_save_score, render_settings, render_version_gap,
 };
 use crate::adapters::terminal_watch;
 use crate::domain::command::Command;
@@ -43,17 +43,18 @@ use crate::app::config::AppConfig;
 use crate::app::storage::{HighScore, Storage};
 use crate::app::versus::{NetGame, NetRoom, RoomEvent};
 use crate::application::flow::{
-    GAME_OVER_ITEMS, GameMode, MENU_HOST, MENU_JOIN, NET_OVER_ITEMS, PAUSE_ITEMS, SETTINGS_ITEMS,
-    Screen, SettingItem, clamp_u64, menu_items, menu_items_typing,
+    GAME_OVER_ITEMS, GameMode, MENU_HOST, MENU_JOIN, MENU_PRACTICE, NET_OVER_ITEMS, PAUSE_ITEMS,
+    SETTINGS_ITEMS, Screen, SettingItem, clamp_u64, menu_items, menu_items_typing,
 };
 use crate::application::gameplay::{SinglePlayerStep, advance_single_player, frame_dt_ms};
 use crate::application::model::AppState;
-use crate::application::practice::{Hint, Phase};
+use crate::application::practice::{CATALOG, Goal, Hint, Phase, filter_catalog};
 use crate::application::reducer::{
     GameOverIntent, JoinInputIntent, MenuIntent, NameEntryIntent, NetOverIntent, PauseIntent,
-    SettingsIntent, UiKey, reduce_game_over_input, reduce_join_input, reduce_menu_input,
-    reduce_menu_number, reduce_name_entry_input, reduce_net_over_input, reduce_paused_input,
-    reduce_settings_input, reduce_simple_back_input,
+    PracticeMenuIntent, SettingsIntent, UiKey, reduce_game_over_input, reduce_join_input,
+    reduce_menu_input, reduce_menu_number, reduce_name_entry_input, reduce_net_over_input,
+    reduce_paused_input, reduce_practice_menu_input, reduce_settings_input,
+    reduce_simple_back_input,
 };
 use crate::application::service::{build_pending_score, resolve_player_name};
 use crate::application::session::GameSessionState;
@@ -389,6 +390,7 @@ pub fn run() -> io::Result<()> {
                 blitz_duration_secs,
                 forty_lines_target,
                 cheese_target,
+                practice_search,
                 practice_pack,
                 menu_number,
                 exit,
@@ -407,23 +409,29 @@ pub fn run() -> io::Result<()> {
                         *screen = Screen::Paused { selected: 0 };
                         continue;
                     }
-                    // Practice: Tab (or Enter) leaves this drill for another,
-                    // unless a game key is bound to it.
+                    // Practice: Tab/Enter skips; H toggles the step-by-step outline.
                     if let CrosstermEvent::Key(key) = ev
                         && matches!(key.kind, KeyEventKind::Press)
-                        && matches!(key.code, KeyCode::Tab | KeyCode::Enter)
                         && !config.key_bindings.uses(key.code)
                         && session.practice.is_some()
                     {
-                        let now_ms = session.elapsed_ms(now);
-                        let GameSessionState {
-                            practice, state, ..
-                        } = &mut session.session;
-                        if let Some(run) = practice.as_mut() {
-                            run.skip(state, now_ms);
+                        if matches!(key.code, KeyCode::Tab | KeyCode::Enter) {
+                            let now_ms = session.elapsed_ms(now);
+                            let GameSessionState {
+                                practice, state, ..
+                            } = &mut session.session;
+                            if let Some(run) = practice.as_mut() {
+                                run.skip(state, now_ms);
+                            }
+                            commands.clear();
+                            continue;
                         }
-                        commands.clear();
-                        continue;
+                        if matches!(key.code, KeyCode::Char('h' | 'H')) {
+                            if let Some(run) = session.practice.as_mut() {
+                                run.toggle_hint();
+                            }
+                            continue;
+                        }
                     }
                     if observed_release {
                         session.input.set_enhanced_input(true);
@@ -492,7 +500,6 @@ pub fn run() -> io::Result<()> {
                             blitz_duration_secs,
                             forty_lines_target,
                             cheese_target,
-                            practice_pack,
                         );
                         match intent {
                             MenuIntent::None => {}
@@ -501,6 +508,13 @@ pub fn run() -> io::Result<()> {
                                 *session = GameSession::new(config, mode);
                                 *screen = Screen::Playing;
                                 audio.play(SoundCue::Start, config.sound_volume);
+                            }
+                            MenuIntent::Practice => {
+                                let at = filter_catalog(practice_search)
+                                    .iter()
+                                    .position(|info| info.pack == *practice_pack)
+                                    .unwrap_or(0);
+                                *screen = Screen::PracticeMenu { selected: at };
                             }
                             MenuIntent::Host | MenuIntent::Join => {
                                 // A room needs a name the player chose: the one saved
@@ -526,6 +540,32 @@ pub fn run() -> io::Result<()> {
                                 };
                             }
                             MenuIntent::Quit => *exit = true,
+                        }
+                    }
+                }
+                Screen::PracticeMenu { selected } => {
+                    if let CrosstermEvent::Key(key) = ev {
+                        if !is_press_or_repeat(key.kind) {
+                            continue;
+                        }
+                        match reduce_practice_menu_input(
+                            selected,
+                            practice_search,
+                            to_ui_key(key.code),
+                        ) {
+                            PracticeMenuIntent::None => {}
+                            PracticeMenuIntent::Start(pack) => {
+                                *net = None;
+                                *practice_pack = pack;
+                                *session = GameSession::new(config, GameMode::Practice { pack });
+                                *screen = Screen::Playing;
+                                audio.play(SoundCue::Start, config.sound_volume);
+                            }
+                            PracticeMenuIntent::BackToMenu => {
+                                *screen = Screen::Menu {
+                                    selected: MENU_PRACTICE,
+                                };
+                            }
                         }
                     }
                 }
@@ -843,7 +883,15 @@ pub fn run() -> io::Result<()> {
                                 *screen = Screen::Playing;
                             }
                             PauseIntent::Menu => {
-                                *screen = Screen::Menu { selected: 0 };
+                                if session.practice.is_some() {
+                                    let at = filter_catalog(practice_search)
+                                        .iter()
+                                        .position(|info| info.pack == *practice_pack)
+                                        .unwrap_or(0);
+                                    *screen = Screen::PracticeMenu { selected: at };
+                                } else {
+                                    *screen = Screen::Menu { selected: 0 };
+                                }
                             }
                             PauseIntent::Quit => *exit = true,
                         }
@@ -885,7 +933,15 @@ pub fn run() -> io::Result<()> {
             app.session.input.repeat_commands(now, &mut commands);
             if commands.iter().any(|c| matches!(c, Command::Quit)) {
                 app.session.input.clear_motion();
-                app.screen = Screen::Menu { selected: 0 };
+                if app.session.practice.is_some() {
+                    let at = filter_catalog(&app.practice_search)
+                        .iter()
+                        .position(|info| info.pack == app.practice_pack)
+                        .unwrap_or(0);
+                    app.screen = Screen::PracticeMenu { selected: at };
+                } else {
+                    app.screen = Screen::Menu { selected: 0 };
+                }
                 continue;
             }
 
@@ -1150,7 +1206,6 @@ pub fn run() -> io::Result<()> {
                         app.blitz_duration_secs,
                         app.forty_lines_target,
                         app.cheese_target,
-                        app.practice_pack,
                         selected,
                         app.menu_number.as_deref(),
                     );
@@ -1165,6 +1220,25 @@ pub fn run() -> io::Result<()> {
                             previous: sel_previous,
                         },
                     );
+                }
+                Screen::PracticeMenu { selected } => {
+                    let filtered = filter_catalog(&app.practice_search);
+                    let rows: Vec<PracticeRow> = filtered
+                        .iter()
+                        .map(|info| PracticeRow {
+                            category: info.category.label(),
+                            label: info.label,
+                            goal_tag: info.goal_tag,
+                            blurb: info.blurb,
+                        })
+                        .collect();
+                    let view = PracticeMenuView {
+                        query: &app.practice_search,
+                        rows: &rows,
+                        total: CATALOG.len(),
+                        selected,
+                    };
+                    render_practice_menu(f, &view, anim);
                 }
                 Screen::Settings { selected, capture } => {
                     let rows = settings_rows(&app.config);
@@ -1183,7 +1257,19 @@ pub fn run() -> io::Result<()> {
                         // While a result is up there is no piece to show.
                         ctx.hide_active |= run.phase != Phase::Playing;
                         let hint = run.hint(&app.session.state);
-                        let goal = run.drill.goal.label();
+                        let goal = match run.drill.goal {
+                            Goal::Chain(steps)
+                                if run.progress > 0 && run.progress < steps.len() =>
+                            {
+                                format!(
+                                    "{} ({}/{})",
+                                    run.drill.goal.label(),
+                                    run.progress,
+                                    steps.len()
+                                )
+                            }
+                            other => other.label(),
+                        };
                         let view = PracticeView {
                             goal: &goal,
                             note: run.drill.note,
@@ -1192,6 +1278,8 @@ pub fn run() -> io::Result<()> {
                                 Phase::Solved { .. } => Some(true),
                                 Phase::Missed { .. } => Some(false),
                             },
+                            finesse_fault: run.finesse_fault,
+                            is_finesse: run.drill.goal == Goal::Finesse,
                             hold_first: hint == Some(Hint::Hold),
                             hint: match hint {
                                 Some(Hint::Place(cells)) => Some(cells),
@@ -1265,7 +1353,6 @@ pub fn run() -> io::Result<()> {
                         app.blitz_duration_secs,
                         app.forty_lines_target,
                         app.cheese_target,
-                        app.practice_pack,
                     );
                     let selected = if host { MENU_HOST } else { MENU_JOIN };
                     render_menu(f, &items, selected, MenuAnim::still(selected));
@@ -1544,6 +1631,7 @@ fn chat_row(room: &NetRoom, now: Instant) -> Option<ChatRow<'_>> {
 fn selection_of(screen: Screen) -> usize {
     match screen {
         Screen::Menu { selected }
+        | Screen::PracticeMenu { selected }
         | Screen::Settings { selected, .. }
         | Screen::Paused { selected }
         | Screen::GameOver { selected }

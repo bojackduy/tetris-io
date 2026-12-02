@@ -5,7 +5,7 @@ use super::flow::{
     adjust_forty_lines_target, move_selection, parse_blitz_entry, parse_lines_entry,
 };
 
-use super::practice::Pack;
+use super::practice::{Pack, filter_catalog};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiKey {
@@ -38,11 +38,19 @@ impl UiKey {
 pub enum MenuIntent {
     None,
     StartMode(GameMode),
+    Practice,
     Host,
     Join,
     Scores,
     Settings,
     Quit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PracticeMenuIntent {
+    None,
+    Start(Pack),
+    BackToMenu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,7 +185,6 @@ pub fn reduce_menu_input(
     blitz_duration_secs: &mut u64,
     forty_lines_target: &mut u32,
     cheese_target: &mut u32,
-    practice_pack: &mut Pack,
 ) -> MenuIntent {
     match key {
         UiKey::Up => {
@@ -195,8 +202,6 @@ pub fn reduce_menu_input(
                 *forty_lines_target = adjust_forty_lines_target(*forty_lines_target, -1);
             } else if *selected == MENU_CHEESE {
                 *cheese_target = adjust_cheese_target(*cheese_target, -1);
-            } else if *selected == MENU_PRACTICE {
-                *practice_pack = practice_pack.stepped(-1);
             }
             MenuIntent::None
         }
@@ -207,8 +212,6 @@ pub fn reduce_menu_input(
                 *forty_lines_target = adjust_forty_lines_target(*forty_lines_target, 1);
             } else if *selected == MENU_CHEESE {
                 *cheese_target = adjust_cheese_target(*cheese_target, 1);
-            } else if *selected == MENU_PRACTICE {
-                *practice_pack = practice_pack.stepped(1);
             }
             MenuIntent::None
         }
@@ -223,9 +226,7 @@ pub fn reduce_menu_input(
             MENU_CHEESE => MenuIntent::StartMode(GameMode::Cheese {
                 target: *cheese_target,
             }),
-            MENU_PRACTICE => MenuIntent::StartMode(GameMode::Practice {
-                pack: *practice_pack,
-            }),
+            MENU_PRACTICE => MenuIntent::Practice,
             MENU_HOST => MenuIntent::Host,
             MENU_JOIN => MenuIntent::Join,
             MENU_SCORES => MenuIntent::Scores,
@@ -235,6 +236,79 @@ pub fn reduce_menu_input(
         UiKey::Esc => MenuIntent::Quit,
         UiKey::Char('q') | UiKey::Char('Q') => MenuIntent::Quit,
         _ => MenuIntent::None,
+    }
+}
+
+/// Longest search query in the Practice browser.
+const PRACTICE_SEARCH_CHARS: usize = 24;
+
+/// Navigation and live search for the Practice browser screen.
+pub fn reduce_practice_menu_input(
+    selected: &mut usize,
+    query: &mut String,
+    key: UiKey,
+) -> PracticeMenuIntent {
+    let matches = filter_catalog(query);
+    if !matches.is_empty() && *selected >= matches.len() {
+        *selected = matches.len() - 1;
+    }
+    match key {
+        UiKey::Up => {
+            move_selection(selected, matches.len(), -1);
+            PracticeMenuIntent::None
+        }
+        UiKey::Down => {
+            move_selection(selected, matches.len(), 1);
+            PracticeMenuIntent::None
+        }
+        UiKey::Left | UiKey::Right => {
+            // Jump to the first item of the previous or next category present.
+            if matches.is_empty() {
+                return PracticeMenuIntent::None;
+            }
+            let mut starts: Vec<usize> = Vec::new();
+            let mut prev = None;
+            for (idx, info) in matches.iter().enumerate() {
+                if prev != Some(info.category) {
+                    starts.push(idx);
+                    prev = Some(info.category);
+                }
+            }
+            let cur_cat = starts.iter().rposition(|&s| s <= *selected).unwrap_or(0);
+            let next_cat = if key == UiKey::Right {
+                (cur_cat + 1) % starts.len()
+            } else {
+                (cur_cat + starts.len() - 1) % starts.len()
+            };
+            *selected = starts[next_cat];
+            PracticeMenuIntent::None
+        }
+        UiKey::Enter => matches
+            .get(*selected)
+            .map_or(PracticeMenuIntent::None, |info| {
+                PracticeMenuIntent::Start(info.pack)
+            }),
+        UiKey::Esc => {
+            if !query.is_empty() {
+                query.clear();
+                *selected = 0;
+                PracticeMenuIntent::None
+            } else {
+                PracticeMenuIntent::BackToMenu
+            }
+        }
+        UiKey::Backspace => {
+            if query.pop().is_some() {
+                *selected = 0;
+            }
+            PracticeMenuIntent::None
+        }
+        UiKey::Char(c) if !c.is_control() && query.chars().count() < PRACTICE_SEARCH_CHARS => {
+            query.push(c);
+            *selected = 0;
+            PracticeMenuIntent::None
+        }
+        _ => PracticeMenuIntent::None,
     }
 }
 
@@ -527,7 +601,6 @@ mod tests {
             &mut blitz,
             &mut forty,
             &mut cheese,
-            &mut Pack::TSpinDouble,
         );
         assert_eq!(intent, MenuIntent::StartMode(GameMode::Endless));
     }
@@ -544,36 +617,51 @@ mod tests {
             &mut blitz,
             &mut forty,
             &mut cheese,
-            &mut Pack::TSpinDouble,
         );
         assert!(blitz > BLITZ_DEFAULT_SECS);
     }
 
     #[test]
-    fn practice_picks_its_pack_with_the_arrows_and_starts_it() {
+    fn practice_menu_opens_filters_jumps_categories_and_starts() {
         let mut selected = MENU_PRACTICE;
         let (mut blitz, mut forty, mut cheese) = (120, 40, 10);
-        let mut pack = Pack::TSpinDouble;
-        let mut press = |key, pack: &mut Pack| {
+        assert_eq!(
             reduce_menu_input(
                 &mut selected,
-                key,
+                UiKey::Enter,
                 &mut blitz,
                 &mut forty,
                 &mut cheese,
-                pack,
-            )
-        };
-        press(UiKey::Right, &mut pack);
-        assert_eq!(pack, Pack::TSpinTriple);
-        press(UiKey::Left, &mut pack);
-        press(UiKey::Left, &mut pack);
-        assert_eq!(pack, Pack::Mixed, "the list wraps around");
-        assert_eq!(
-            press(UiKey::Enter, &mut pack),
-            MenuIntent::StartMode(GameMode::Practice { pack: Pack::Mixed })
+            ),
+            MenuIntent::Practice
         );
-        assert_eq!((blitz, forty, cheese), (120, 40, 10));
+        let mut sel = 0;
+        let mut query = String::new();
+        // Right jumps to the second category (Methods).
+        reduce_practice_menu_input(&mut sel, &mut query, UiKey::Right);
+        assert_eq!(
+            filter_catalog(&query)[sel].category,
+            super::super::practice::Category::Methods
+        );
+        // Typing filters live and resets selection to 0.
+        for c in "stsd".chars() {
+            reduce_practice_menu_input(&mut sel, &mut query, UiKey::Char(c));
+        }
+        assert_eq!(sel, 0);
+        assert_eq!(
+            reduce_practice_menu_input(&mut sel, &mut query, UiKey::Enter),
+            PracticeMenuIntent::Start(Pack::Stsd)
+        );
+        // Esc clears search first; a second Esc goes back to menu.
+        assert_eq!(
+            reduce_practice_menu_input(&mut sel, &mut query, UiKey::Esc),
+            PracticeMenuIntent::None
+        );
+        assert!(query.is_empty());
+        assert_eq!(
+            reduce_practice_menu_input(&mut sel, &mut query, UiKey::Esc),
+            PracticeMenuIntent::BackToMenu
+        );
     }
 
     #[test]
@@ -588,7 +676,6 @@ mod tests {
             &mut blitz,
             &mut forty,
             &mut cheese,
-            &mut Pack::TSpinDouble,
         );
         let intent_q = reduce_menu_input(
             &mut selected,
@@ -596,7 +683,6 @@ mod tests {
             &mut blitz,
             &mut forty,
             &mut cheese,
-            &mut Pack::TSpinDouble,
         );
         assert_eq!(intent_esc, MenuIntent::Quit);
         assert_eq!(intent_q, MenuIntent::Quit);

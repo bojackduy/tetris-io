@@ -770,6 +770,8 @@ fn practice_shows_the_goal_the_session_and_the_outlined_answer() {
         goal: &goal,
         note: drill.note,
         result: None,
+        finesse_fault: false,
+        is_finesse: false,
         hold_first: false,
         hint: None,
         solved: 12,
@@ -792,7 +794,7 @@ fn practice_shows_the_goal_the_session_and_the_outlined_answer() {
         "Misses  3",
         "0:03.21",
         "PRACTICE",
-        "R: Retry  Tab: Skip",
+        "R: Retry  H: Hint  Tab: Skip",
     ] {
         assert!(text.contains(want), "{want} missing:\n{text}");
     }
@@ -869,6 +871,94 @@ fn practice_shows_the_goal_the_session_and_the_outlined_answer() {
                     hint: Some(cells),
                     ..view
                 },
+            );
+        });
+    }
+}
+
+#[test]
+fn practice_browser_shows_search_categories_and_details_and_never_panics() {
+    use tetris_io::adapters::screens::{PracticeMenuView, PracticeRow, render_practice_menu};
+    use tetris_io::application::practice::{CATALOG, filter_catalog};
+
+    let make_rows = |q: &str| -> Vec<PracticeRow<'static>> {
+        filter_catalog(q)
+            .into_iter()
+            .map(|info| PracticeRow {
+                category: info.category.label(),
+                label: info.label,
+                goal_tag: info.goal_tag,
+                blurb: info.blurb,
+            })
+            .collect()
+    };
+
+    let all = make_rows("");
+    let (lines, _) = draw((90, 28), |f| {
+        render_practice_menu(
+            f,
+            &PracticeMenuView {
+                query: "",
+                rows: &all,
+                total: CATALOG.len(),
+                selected: 0,
+            },
+            ScreenAnim::still(),
+        );
+    });
+    let text = lines.join("\n");
+    assert!(
+        text.contains("PRACTICE") && text.contains("SEARCH"),
+        "{text}"
+    );
+    assert!(text.contains("OPENERS") && text.contains("TKI"), "{text}");
+    assert!(text.contains("60/60"), "{text}");
+
+    let filtered = make_rows("stsd");
+    let (lines, _) = draw((90, 28), |f| {
+        render_practice_menu(
+            f,
+            &PracticeMenuView {
+                query: "stsd",
+                rows: &filtered,
+                total: CATALOG.len(),
+                selected: 0,
+            },
+            ScreenAnim::still(),
+        );
+    });
+    let text = lines.join("\n");
+    assert!(
+        text.contains("stsd") && text.contains("STSD") && text.contains("METHODS"),
+        "{text}"
+    );
+
+    let none = make_rows("zzznomatch");
+    let (lines, _) = draw((90, 28), |f| {
+        render_practice_menu(
+            f,
+            &PracticeMenuView {
+                query: "zzznomatch",
+                rows: &none,
+                total: CATALOG.len(),
+                selected: 0,
+            },
+            ScreenAnim::still(),
+        );
+    });
+    assert!(lines.join("\n").contains("No drills match"));
+
+    for size in [(1, 1), (8, 4), (30, 10), (46, 22), (80, 24), (160, 50)] {
+        draw(size, |f| {
+            render_practice_menu(
+                f,
+                &PracticeMenuView {
+                    query: "dt",
+                    rows: &all,
+                    total: CATALOG.len(),
+                    selected: 5,
+                },
+                ScreenAnim::still(),
             );
         });
     }

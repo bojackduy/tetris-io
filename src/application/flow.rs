@@ -75,6 +75,10 @@ pub enum Screen {
     NetOver {
         selected: usize,
     },
+    /// Searchable catalog of Practice techniques, grouped by category.
+    PracticeMenu {
+        selected: usize,
+    },
 }
 
 impl Screen {
@@ -83,6 +87,7 @@ impl Screen {
         matches!(
             self,
             Screen::Menu { .. }
+                | Screen::PracticeMenu { .. }
                 | Screen::Settings { .. }
                 | Screen::HighScores
                 | Screen::NetName { .. }
@@ -267,7 +272,6 @@ pub fn menu_items(
     blitz_duration_secs: u64,
     forty_lines_target: u32,
     cheese_target: u32,
-    practice_pack: Pack,
 ) -> Vec<String> {
     MENU_ITEMS
         .iter()
@@ -276,7 +280,6 @@ pub fn menu_items(
             MENU_BLITZ => format_blitz_menu_item(blitz_duration_secs),
             MENU_FORTY_LINES => format_forty_lines_menu_item(forty_lines_target),
             MENU_CHEESE => format_cheese_menu_item(cheese_target),
-            MENU_PRACTICE => format!("{label:<26} {}", practice_pack.label()),
             _ => (*label).to_string(),
         })
         .collect()
@@ -349,16 +352,10 @@ pub fn menu_items_typing(
     blitz_duration_secs: u64,
     forty_lines_target: u32,
     cheese_target: u32,
-    practice_pack: Pack,
     selected: usize,
     typed: Option<&str>,
 ) -> Vec<String> {
-    let mut items = menu_items(
-        blitz_duration_secs,
-        forty_lines_target,
-        cheese_target,
-        practice_pack,
-    );
+    let mut items = menu_items(blitz_duration_secs, forty_lines_target, cheese_target);
     if let (Some(typed), Some(item)) = (typed, items.get_mut(selected))
         && matches!(selected, MENU_BLITZ | MENU_FORTY_LINES | MENU_CHEESE)
     {
@@ -426,6 +423,7 @@ mod screen_tests {
     fn pages_are_the_menu_screens_not_games_or_their_overlays() {
         for page in [
             Screen::Menu { selected: 0 },
+            Screen::PracticeMenu { selected: 0 },
             Screen::Settings {
                 selected: 0,
                 capture: None,

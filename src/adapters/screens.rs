@@ -8,8 +8,8 @@ use ratatui::layout::Rect;
 use ratatui::widgets::Clear;
 
 use crate::adapters::fx::{
-    ACCENT_HOST, ACCENT_JOIN, ACCENT_SCORES, ACCENT_SETTINGS, BIG_TEXT_ROWS, FxLevel, Rgb, WHITE,
-    big_text, big_text_width, ease_out, mix, piece_rgb, put, rgb,
+    ACCENT_HOST, ACCENT_JOIN, ACCENT_PRACTICE, ACCENT_SCORES, ACCENT_SETTINGS, BIG_TEXT_ROWS,
+    FxLevel, Rgb, WHITE, big_text, big_text_width, ease_out, mix, piece_rgb, put, rgb,
 };
 use crate::adapters::menu::{drifting_pieces, fill, text};
 use crate::domain::piece::PieceType;
@@ -1258,6 +1258,278 @@ pub fn render_version_gap(frame: &mut Frame, host_newer: bool, host_app: Option<
             false,
         );
     }
+}
+
+// ------------------------------------------------------------- practice menu
+
+#[derive(Debug, Clone, Copy)]
+pub struct PracticeRow<'a> {
+    pub category: &'static str,
+    pub label: &'a str,
+    pub goal_tag: &'a str,
+    pub blurb: &'a str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct PracticeMenuView<'a> {
+    pub query: &'a str,
+    pub rows: &'a [PracticeRow<'a>],
+    pub total: usize,
+    pub selected: usize,
+}
+
+pub fn render_practice_menu(frame: &mut Frame, view: &PracticeMenuView, anim: ScreenAnim) {
+    let status = if view.rows.is_empty() {
+        "NO MATCHES".to_string()
+    } else if !view.query.is_empty() {
+        format!("{} OF {} DRILLS", view.rows.len(), view.total)
+    } else {
+        format!("{} DRILLS  ·  7 CATEGORIES", view.total)
+    };
+    let hints = if !view.query.is_empty() {
+        "↑↓ move  ←→ category  ⏎ start  Esc clear"
+    } else {
+        "type to search  ↑↓ move  ←→ category  ⏎ start  Esc back"
+    };
+    let content = page(
+        frame,
+        &Page {
+            code: "PRAC",
+            title: "PRACTICE",
+            blurb: "modern tetris techniques — type to search, enter to drill",
+            color: ACCENT_PRACTICE,
+            status: &status,
+            hints,
+        },
+        anim,
+    );
+    if content.is_empty() {
+        return;
+    }
+    let buf = frame.buffer_mut();
+    let (x, y, w, h) = (content.x, content.y, content.width, content.height);
+
+    // Search bar on the top row.
+    let search_bar = Rect::new(x, y, w, 1);
+    fill(buf, search_bar, FIELD);
+    text(
+        buf,
+        search_bar,
+        i32::from(x) + 2,
+        i32::from(y),
+        "SEARCH",
+        ACCENT_PRACTICE,
+        true,
+    );
+    let count = format!("{}/{}", view.rows.len(), view.total);
+    let count_w = count.chars().count() as u16 + 2;
+    let field_x = x + 9;
+    let field_w = w.saturating_sub(9 + count_w);
+    if view.query.is_empty() {
+        let placeholder = "type to filter (tki, stsd, kick, pc, 4w...)";
+        text(
+            buf,
+            Rect::new(field_x, y, field_w, 1),
+            i32::from(field_x) + 1,
+            i32::from(y),
+            placeholder,
+            DIM,
+            false,
+        );
+        if anim.blink(1.0) && field_w >= 2 {
+            text(
+                buf,
+                search_bar,
+                i32::from(field_x),
+                i32::from(y),
+                "▌",
+                WHITE,
+                false,
+            );
+        }
+    } else {
+        field(
+            buf,
+            Rect::new(field_x, y, field_w, 1),
+            view.query,
+            anim.blink(1.0),
+        );
+    }
+    text(
+        buf,
+        search_bar,
+        i32::from(x + w) - count.chars().count() as i32 - 1,
+        i32::from(y),
+        &count,
+        DIM,
+        false,
+    );
+
+    if h < 3 {
+        backdrop(frame, anim);
+        return;
+    }
+    let body_y = y + 2;
+    let body_h = h - 2;
+    let split = w >= 68;
+    let left_w = if split { (w * 58 / 100).max(34) } else { w };
+    let selected = view.selected.min(view.rows.len().saturating_sub(1));
+
+    // Scrollable categorized drill list on the left.
+    if view.rows.is_empty() {
+        let empty_rect = Rect::new(x, body_y, left_w, 1);
+        text(
+            buf,
+            empty_rect,
+            i32::from(x) + 2,
+            i32::from(body_y),
+            "No drills match that search. Press Esc to clear.",
+            DIM,
+            false,
+        );
+    } else {
+        let mut entries = Vec::with_capacity(view.rows.len() + 14);
+        let mut prev_cat = "";
+        for (idx, row) in view.rows.iter().enumerate() {
+            if row.category != prev_cat {
+                if !prev_cat.is_empty() {
+                    entries.push(Entry::Blank);
+                }
+                entries.push(Entry::Group(row.category));
+                prev_cat = row.category;
+            }
+            entries.push(Entry::Item(idx));
+        }
+        let visible = fit(entries, usize::from(body_h), selected);
+        for (line_idx, entry) in visible.into_iter().enumerate() {
+            let ry = body_y + line_idx as u16;
+            match entry {
+                Entry::Blank => {}
+                Entry::Group(cat) => {
+                    text(
+                        buf,
+                        Rect::new(x, ry, left_w, 1),
+                        i32::from(x) + 1,
+                        i32::from(ry),
+                        cat,
+                        ACCENT_PRACTICE,
+                        true,
+                    );
+                }
+                Entry::Item(idx) => {
+                    let row = &view.rows[idx];
+                    let active = idx == selected;
+                    let rect = slab(
+                        buf,
+                        Rect::new(x, ry, left_w, 1),
+                        ACCENT_PRACTICE,
+                        if active { 0.36 } else { 0.09 },
+                    );
+                    let (rx, ry_i) = (i32::from(rect.x), i32::from(ry));
+                    if active {
+                        text(buf, rect, rx, ry_i, "▌", ACCENT_PRACTICE, false);
+                    }
+                    let tag_w = row.goal_tag.chars().count() as i32;
+                    let name_clip =
+                        Rect::new(rect.x, ry, rect.width.saturating_sub(tag_w as u16 + 3), 1);
+                    text(
+                        buf,
+                        name_clip,
+                        rx + 2,
+                        ry_i,
+                        row.label,
+                        if active { WHITE } else { SOFT },
+                        active,
+                    );
+                    let tag_x = i32::from(rect.right()) - tag_w - 1;
+                    if tag_x > rx + 4 {
+                        text(
+                            buf,
+                            rect,
+                            tag_x,
+                            ry_i,
+                            row.goal_tag,
+                            if active { ACCENT_PRACTICE } else { DIM },
+                            active,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Detail card on the right when wide enough.
+    if split && let Some(row) = view.rows.get(selected) {
+        let rx = x + left_w + 2;
+        let rw = w.saturating_sub(left_w + 2);
+        let card = Rect::new(rx, body_y, rw, body_h);
+        fill(buf, card, PANEL);
+        let mut cy = body_y;
+        let put_line = |buf: &mut Buffer, cy: &mut u16, s: &str, color: Rgb, bold: bool| {
+            if *cy < card.bottom() {
+                text(buf, card, i32::from(rx) + 2, i32::from(*cy), s, color, bold);
+                *cy += 1;
+            }
+        };
+        if body_h >= 2 {
+            cy += 1;
+        }
+        put_line(buf, &mut cy, row.category, ACCENT_PRACTICE, true);
+        put_line(buf, &mut cy, row.label, WHITE, true);
+        cy = cy.saturating_add(1);
+        put_line(buf, &mut cy, "GOAL", DIM, false);
+        put_line(buf, &mut cy, row.goal_tag, GOLD, true);
+        cy = cy.saturating_add(1);
+        let wrap_w = usize::from(rw.saturating_sub(4)).max(10);
+        for line in wrap_words(row.blurb, wrap_w) {
+            put_line(buf, &mut cy, &line, SOFT, false);
+        }
+        let footer_y = card.bottom().saturating_sub(3);
+        if footer_y > cy {
+            text(
+                buf,
+                card,
+                i32::from(rx) + 2,
+                i32::from(footer_y),
+                "IN DRILL",
+                DIM,
+                false,
+            );
+            text(
+                buf,
+                card,
+                i32::from(rx) + 2,
+                i32::from(footer_y + 1),
+                "H hint · R retry · Tab skip",
+                SOFT,
+                false,
+            );
+        }
+    }
+    backdrop(frame, anim);
+}
+
+fn wrap_words(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let need = if current.is_empty() {
+            word.chars().count()
+        } else {
+            current.chars().count() + 1 + word.chars().count()
+        };
+        if !current.is_empty() && need > width {
+            lines.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(word);
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
 }
 
 /// A panel over the game: a coloured title bar on a dark slab. Returns the

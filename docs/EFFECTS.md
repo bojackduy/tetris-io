@@ -121,7 +121,8 @@ opens and, for game modes, on the clock and mode tag during play.
 | Lobby | Players in their colours with host star and wins; how to invite (LAN address, tunnel command); a status line that says what happens next. The host's footer shows the bot keys: `B` add, `←` `→` speed, `X` remove. Under the invite panel, the chat: who joined, who left and what was said; watchers are counted apart and tagged |
 | Watching | For a watcher or someone who joined mid-round: every contestant's board, how many still play, and why you are not playing |
 | Chat row | In a round, the bottom row: the newest line for six seconds, or the field while you type |
-| Practice | The game with a goal panel where the live stats go: the goal, two lines on how, the time on this drill, drills solved, streak, best streak and misses. A result (`✓ SOLVED`, `✗ MISSED`) shows there for a moment. After two misses the answer is outlined in gold in the field. See [PRACTICE.md](PRACTICE.md) |
+| Practice browser | Searchable list of 60 drills across 7 categories (`OPENERS`, `METHODS`, `MID-GAME`, `STACKING`, `PERFECT CLEARS`, `SRS`, `MISC`), with a live filter bar and a detail panel on the right |
+| Practice | The game with a goal panel where the live stats go: the goal (with step progress on chains), two lines on how, drill time, solved, streak, best streak and misses. `H` (or two misses) outlines the answer in gold in the field. See [PRACTICE.md](PRACTICE.md) |
 | Save score | The score in block digits and the name field |
 | Game | A heavy board frame, HOLD / NEXT tabs, the clock in the mode's colour; the footer names the restart key you bound |
 | Pause, game over, round results | The dimmed game behind a panel with a coloured title bar |
