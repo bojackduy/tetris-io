@@ -1,9 +1,11 @@
 use super::flow::{
     CHEESE_MAX_TARGET, CHEESE_MIN_TARGET, FORTY_LINES_MAX_TARGET, FORTY_LINES_MIN_TARGET, GameMode,
     MENU_BLITZ, MENU_CHEESE, MENU_FORTY_LINES, MENU_HOST, MENU_ITEMS, MENU_JOIN, MENU_NEW_GAME,
-    MENU_SCORES, MENU_SETTINGS, adjust_blitz_duration, adjust_cheese_target,
+    MENU_PRACTICE, MENU_SCORES, MENU_SETTINGS, adjust_blitz_duration, adjust_cheese_target,
     adjust_forty_lines_target, move_selection, parse_blitz_entry, parse_lines_entry,
 };
+
+use super::practice::Pack;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiKey {
@@ -175,6 +177,7 @@ pub fn reduce_menu_input(
     blitz_duration_secs: &mut u64,
     forty_lines_target: &mut u32,
     cheese_target: &mut u32,
+    practice_pack: &mut Pack,
 ) -> MenuIntent {
     match key {
         UiKey::Up => {
@@ -192,6 +195,8 @@ pub fn reduce_menu_input(
                 *forty_lines_target = adjust_forty_lines_target(*forty_lines_target, -1);
             } else if *selected == MENU_CHEESE {
                 *cheese_target = adjust_cheese_target(*cheese_target, -1);
+            } else if *selected == MENU_PRACTICE {
+                *practice_pack = practice_pack.stepped(-1);
             }
             MenuIntent::None
         }
@@ -202,6 +207,8 @@ pub fn reduce_menu_input(
                 *forty_lines_target = adjust_forty_lines_target(*forty_lines_target, 1);
             } else if *selected == MENU_CHEESE {
                 *cheese_target = adjust_cheese_target(*cheese_target, 1);
+            } else if *selected == MENU_PRACTICE {
+                *practice_pack = practice_pack.stepped(1);
             }
             MenuIntent::None
         }
@@ -215,6 +222,9 @@ pub fn reduce_menu_input(
             }),
             MENU_CHEESE => MenuIntent::StartMode(GameMode::Cheese {
                 target: *cheese_target,
+            }),
+            MENU_PRACTICE => MenuIntent::StartMode(GameMode::Practice {
+                pack: *practice_pack,
             }),
             MENU_HOST => MenuIntent::Host,
             MENU_JOIN => MenuIntent::Join,
@@ -517,6 +527,7 @@ mod tests {
             &mut blitz,
             &mut forty,
             &mut cheese,
+            &mut Pack::TSpinDouble,
         );
         assert_eq!(intent, MenuIntent::StartMode(GameMode::Endless));
     }
@@ -533,8 +544,36 @@ mod tests {
             &mut blitz,
             &mut forty,
             &mut cheese,
+            &mut Pack::TSpinDouble,
         );
         assert!(blitz > BLITZ_DEFAULT_SECS);
+    }
+
+    #[test]
+    fn practice_picks_its_pack_with_the_arrows_and_starts_it() {
+        let mut selected = MENU_PRACTICE;
+        let (mut blitz, mut forty, mut cheese) = (120, 40, 10);
+        let mut pack = Pack::TSpinDouble;
+        let mut press = |key, pack: &mut Pack| {
+            reduce_menu_input(
+                &mut selected,
+                key,
+                &mut blitz,
+                &mut forty,
+                &mut cheese,
+                pack,
+            )
+        };
+        press(UiKey::Right, &mut pack);
+        assert_eq!(pack, Pack::TSpinTriple);
+        press(UiKey::Left, &mut pack);
+        press(UiKey::Left, &mut pack);
+        assert_eq!(pack, Pack::Mixed, "the list wraps around");
+        assert_eq!(
+            press(UiKey::Enter, &mut pack),
+            MenuIntent::StartMode(GameMode::Practice { pack: Pack::Mixed })
+        );
+        assert_eq!((blitz, forty, cheese), (120, 40, 10));
     }
 
     #[test]
@@ -549,6 +588,7 @@ mod tests {
             &mut blitz,
             &mut forty,
             &mut cheese,
+            &mut Pack::TSpinDouble,
         );
         let intent_q = reduce_menu_input(
             &mut selected,
@@ -556,6 +596,7 @@ mod tests {
             &mut blitz,
             &mut forty,
             &mut cheese,
+            &mut Pack::TSpinDouble,
         );
         assert_eq!(intent_esc, MenuIntent::Quit);
         assert_eq!(intent_q, MenuIntent::Quit);

@@ -1,4 +1,5 @@
 use super::flow::{BLITZ_DEFAULT_SECS, CHEESE_DEFAULT_TARGET, FORTY_LINES_DEFAULT_TARGET, Screen};
+use super::practice::Pack;
 
 #[derive(Debug, Clone)]
 pub struct PendingScore {
@@ -29,6 +30,8 @@ pub struct AppState {
     pub blitz_duration_secs: u64,
     pub forty_lines_target: u32,
     pub cheese_target: u32,
+    /// The drills the Practice entry starts.
+    pub practice_pack: Pack,
     /// Digits being typed onto the selected menu entry.
     pub menu_number: Option<String>,
     pub exit: bool,
@@ -46,6 +49,7 @@ impl Default for AppState {
             blitz_duration_secs: BLITZ_DEFAULT_SECS,
             forty_lines_target: FORTY_LINES_DEFAULT_TARGET,
             cheese_target: CHEESE_DEFAULT_TARGET,
+            practice_pack: Pack::TSpinDouble,
             menu_number: None,
             exit: false,
         }

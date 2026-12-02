@@ -30,6 +30,19 @@ pub struct LockRecord {
     pub cleared_rows: Vec<usize>,
     /// Garbage rows that entered the field after this placement.
     pub garbage_rows: u32,
+    /// The T-spin this placement counted as, if any.
+    pub spin: Spin,
+    /// The placement left the field empty.
+    pub perfect_clear: bool,
+}
+
+/// How a placement counted, as far as T-spins go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Spin {
+    #[default]
+    None,
+    Mini,
+    Full,
 }
 
 /// Cheese rows shown at once in a Cheese Race (Jstris `maxCheeseHeight`).
@@ -93,6 +106,11 @@ pub struct GameState {
     pub last_lock: Option<LockRecord>,
     /// Rows the current hard drop has travelled; handed to `last_lock`.
     pub pending_drop_rows: u32,
+    /// A set position: only the pieces in `queue` (and the hold) exist, and
+    /// none are dealt after them.
+    pub scripted: bool,
+    /// A set position has no piece left to play.
+    pub out_of_pieces: bool,
 }
 
 impl GameState {
@@ -143,7 +161,24 @@ impl GameState {
             solid_clock: None,
             last_lock: None,
             pending_drop_rows: 0,
+            scripted: false,
+            out_of_pieces: false,
         }
+    }
+
+    /// A set position: this field, these pieces in this order (the first is
+    /// in play), and nothing after them.
+    pub fn scripted(board: Board, pieces: &[PieceType], hold: Option<PieceType>) -> Self {
+        let mut state = Self::new(0);
+        state.board = board;
+        state.queue = pieces.iter().skip(1).copied().collect();
+        state.hold = hold;
+        state.scripted = true;
+        match pieces.first() {
+            Some(first) => state.reset_active(*first),
+            None => state.out_of_pieces = true,
+        }
+        state
     }
 
     pub fn reset_active(&mut self, kind: PieceType) {
@@ -170,6 +205,15 @@ impl GameState {
     }
 
     pub fn pop_next(&mut self) -> PieceType {
+        if self.scripted {
+            // A set position ends with its pieces: the held one is the last
+            // to come out, and after it there is nothing to play.
+            if let Some(next) = self.queue.pop_front().or_else(|| self.hold.take()) {
+                return next;
+            }
+            self.out_of_pieces = true;
+            return self.active.kind;
+        }
         while self.queue.len() < 6 {
             self.queue.push_back(self.rng.next_piece());
         }

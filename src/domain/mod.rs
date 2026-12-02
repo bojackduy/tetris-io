@@ -3,6 +3,7 @@ pub mod command;
 pub mod events;
 pub mod garbage;
 pub mod piece;
+pub mod reach;
 pub mod rng;
 pub mod rules;
 pub mod state;

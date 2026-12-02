@@ -1,8 +1,11 @@
-pub const MENU_ITEMS: [&str; 9] = [
+use super::practice::Pack;
+
+pub const MENU_ITEMS: [&str; 10] = [
     "New Game",
     "Blitz",
     "40 Lines",
     "Cheese Race",
+    "Practice",
     "Host Multiplayer",
     "Join Multiplayer",
     "High Scores",
@@ -13,10 +16,11 @@ pub const MENU_NEW_GAME: usize = 0;
 pub const MENU_BLITZ: usize = 1;
 pub const MENU_FORTY_LINES: usize = 2;
 pub const MENU_CHEESE: usize = 3;
-pub const MENU_HOST: usize = 4;
-pub const MENU_JOIN: usize = 5;
-pub const MENU_SCORES: usize = 6;
-pub const MENU_SETTINGS: usize = 7;
+pub const MENU_PRACTICE: usize = 4;
+pub const MENU_HOST: usize = 5;
+pub const MENU_JOIN: usize = 6;
+pub const MENU_SCORES: usize = 7;
+pub const MENU_SETTINGS: usize = 8;
 pub const GAME_OVER_ITEMS: [&str; 3] = ["Retry", "Menu", "Quit"];
 pub const NET_OVER_ITEMS: [&str; 2] = ["Lobby", "Leave room"];
 pub const PAUSE_ITEMS: [&str; 3] = ["Resume", "Menu", "Quit"];
@@ -91,9 +95,19 @@ impl Screen {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GameMode {
     Endless,
-    Blitz { duration_secs: u64 },
-    FortyLines { target: u32 },
-    Cheese { target: u32 },
+    Blitz {
+        duration_secs: u64,
+    },
+    FortyLines {
+        target: u32,
+    },
+    Cheese {
+        target: u32,
+    },
+    /// Drills from one pack, one after another, until the player leaves.
+    Practice {
+        pack: Pack,
+    },
 }
 
 impl GameMode {
@@ -103,6 +117,7 @@ impl GameMode {
             GameMode::Blitz { duration_secs } => Some(duration_secs),
             GameMode::FortyLines { .. } => None,
             GameMode::Cheese { .. } => None,
+            GameMode::Practice { .. } => None,
         }
     }
 }
@@ -244,6 +259,7 @@ pub fn mode_label(mode: GameMode) -> String {
         GameMode::Blitz { duration_secs } => format!("Blitz {}", format_time_mmss(duration_secs)),
         GameMode::FortyLines { target } => format!("40 Lines {}", target),
         GameMode::Cheese { target } => format!("Cheese {}", target),
+        GameMode::Practice { pack } => format!("Practice {}", pack.label()),
     }
 }
 
@@ -251,6 +267,7 @@ pub fn menu_items(
     blitz_duration_secs: u64,
     forty_lines_target: u32,
     cheese_target: u32,
+    practice_pack: Pack,
 ) -> Vec<String> {
     MENU_ITEMS
         .iter()
@@ -259,6 +276,7 @@ pub fn menu_items(
             MENU_BLITZ => format_blitz_menu_item(blitz_duration_secs),
             MENU_FORTY_LINES => format_forty_lines_menu_item(forty_lines_target),
             MENU_CHEESE => format_cheese_menu_item(cheese_target),
+            MENU_PRACTICE => format!("{label:<26} {}", practice_pack.label()),
             _ => (*label).to_string(),
         })
         .collect()
@@ -331,10 +349,16 @@ pub fn menu_items_typing(
     blitz_duration_secs: u64,
     forty_lines_target: u32,
     cheese_target: u32,
+    practice_pack: Pack,
     selected: usize,
     typed: Option<&str>,
 ) -> Vec<String> {
-    let mut items = menu_items(blitz_duration_secs, forty_lines_target, cheese_target);
+    let mut items = menu_items(
+        blitz_duration_secs,
+        forty_lines_target,
+        cheese_target,
+        practice_pack,
+    );
     if let (Some(typed), Some(item)) = (typed, items.get_mut(selected))
         && matches!(selected, MENU_BLITZ | MENU_FORTY_LINES | MENU_CHEESE)
     {

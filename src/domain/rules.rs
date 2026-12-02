@@ -2,7 +2,7 @@ use super::board::{BOARD_HEIGHT, BOARD_WIDTH, Board, DEADLINE_Y, VISIBLE_START_Y
 use super::command::Command;
 use super::events::Event;
 use super::piece::{Piece, PieceType, Rotation};
-use super::state::{GameState, LockRecord};
+use super::state::{GameState, LockRecord, Spin};
 
 #[derive(Debug, Clone, Copy)]
 pub struct RulesConfig {
@@ -21,7 +21,7 @@ const JSTRIS_CONTACT_CAP_MS: u64 = 5000;
 const JSTRIS_PIECE_CAP_MS: u64 = 20_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RotationDir {
+pub(super) enum RotationDir {
     Cw,
     Ccw,
 }
@@ -40,7 +40,7 @@ pub fn step(
     soft_drop_active: bool,
 ) -> Vec<Event> {
     let mut events = Vec::new();
-    if state.game_over {
+    if state.game_over || state.out_of_pieces {
         return events;
     }
     state.tick_timers(dt_ms);
@@ -279,6 +279,10 @@ fn hold_piece(state: &mut GameState, events: &mut Vec<Event>) {
     if state.hold_used {
         return;
     }
+    // The last piece of a set position has nothing to swap with.
+    if state.scripted && state.hold.is_none() && state.queue.is_empty() {
+        return;
+    }
     events.push(Event::Held);
     let current = state.active.kind;
     let next_kind = if let Some(held) = state.hold {
@@ -343,6 +347,8 @@ fn lock_piece(state: &mut GameState, events: &mut Vec<Event>) {
         drop_rows: std::mem::take(&mut state.pending_drop_rows),
         cleared_rows: (0..BOARD_HEIGHT).filter(|y| cleared_mask[*y]).collect(),
         garbage_rows: 0,
+        spin: Spin::None,
+        perfect_clear: false,
     });
     let cleared = state.board.clear_full_rows();
     if cleared > 0 {
@@ -355,6 +361,14 @@ fn lock_piece(state: &mut GameState, events: &mut Vec<Event>) {
         other => other,
     };
     let perfect_clear = cleared > 0 && is_board_empty(&state.board);
+    if let Some(record) = state.last_lock.as_mut() {
+        record.spin = match spin {
+            Some(SpinKind::TSpin) => Spin::Full,
+            Some(SpinKind::Mini) => Spin::Mini,
+            None => Spin::None,
+        };
+        record.perfect_clear = perfect_clear;
+    }
     let prev_combo = state.combo;
     let prev_b2b = state.b2b;
 
@@ -400,6 +414,9 @@ fn lock_piece(state: &mut GameState, events: &mut Vec<Event>) {
 
     let next = state.pop_next();
     state.hold_used = false;
+    if state.out_of_pieces {
+        return;
+    }
     if !spawn_active_piece(state, next) {
         state.game_over = true;
         events.push(Event::GameOver);
@@ -482,7 +499,7 @@ fn kicks_180(from: Rotation) -> &'static [(i32, i32); 2] {
     }
 }
 
-fn rotate_with_kicks(board: &Board, piece: Piece, dir: RotationDir) -> Option<Piece> {
+pub(super) fn rotate_with_kicks(board: &Board, piece: Piece, dir: RotationDir) -> Option<Piece> {
     let target = match dir {
         RotationDir::Cw => piece.rotation.cw(),
         RotationDir::Ccw => piece.rotation.ccw(),
@@ -619,7 +636,7 @@ pub fn optimal_finesse(piece: Piece) -> u32 {
     u32::from(row.get(min_x).copied().unwrap_or(0))
 }
 
-fn offset_piece(piece: Piece, dx: i32, dy: i32) -> Piece {
+pub(super) fn offset_piece(piece: Piece, dx: i32, dy: i32) -> Piece {
     Piece {
         x: piece.x + dx,
         y: piece.y + dy,
@@ -627,7 +644,7 @@ fn offset_piece(piece: Piece, dx: i32, dy: i32) -> Piece {
     }
 }
 
-fn can_place(board: &Board, piece: Piece) -> bool {
+pub(super) fn can_place(board: &Board, piece: Piece) -> bool {
     for (x, y) in piece.blocks() {
         if x < 0 || x >= BOARD_WIDTH as i32 || y >= BOARD_HEIGHT as i32 {
             return false;

@@ -7,7 +7,8 @@ use ratatui::{
 };
 
 use crate::adapters::fx::{
-    ACCENT_BLITZ, ACCENT_CHEESE, ACCENT_ENDLESS, ACCENT_HOST, ACCENT_SPRINT, GameRects, dim, rgb,
+    ACCENT_BLITZ, ACCENT_CHEESE, ACCENT_ENDLESS, ACCENT_HOST, ACCENT_PRACTICE, ACCENT_SPRINT,
+    GameRects, dim, rgb,
 };
 use crate::adapters::input::keycode_label;
 use crate::adapters::net::{Matrix, ResultRow};
@@ -195,6 +196,7 @@ fn mode_accent(mode_label: &str) -> Color {
         "BLITZ" => ACCENT_BLITZ,
         "40 LINES" => ACCENT_SPRINT,
         "CHEESE" => ACCENT_CHEESE,
+        "PRACTICE" => ACCENT_PRACTICE,
         _ => ACCENT_HOST,
     })
 }
@@ -226,6 +228,11 @@ fn render_status_bar(frame: &mut Frame, area: Rect, ctx: RenderContext) {
             // A live round cannot be paused or restarted.
             if ctx.mode_label == "VERSUS" {
                 "Esc: Leave room   ".to_string()
+            } else if ctx.mode_label == "PRACTICE" {
+                format!(
+                    "{}: Retry  Tab: Skip  P/Esc: Pause   ",
+                    keycode_label(ctx.restart_key)
+                )
             } else {
                 format!(
                     "{}: Restart  P/Esc: Pause   ",
@@ -237,6 +244,130 @@ fn render_status_bar(frame: &mut Frame, area: Rect, ctx: RenderContext) {
         input_span,
     ]);
     frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), area);
+}
+
+/// What the practice panel shows next to the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PracticeView<'a> {
+    pub goal: &'a str,
+    /// Two short lines on how.
+    pub note: [&'a str; 2],
+    /// Solved (`true`) or missed (`false`), while a result is up.
+    pub result: Option<bool>,
+    /// The solution starts with the hold.
+    pub hold_first: bool,
+    /// Where the piece in play goes, for a player who keeps missing.
+    pub hint: Option<[(i32, i32); 4]>,
+    pub solved: u32,
+    pub streak: u32,
+    pub best: u32,
+    pub misses: u32,
+}
+
+/// Rows of the left column above the practice panel: hold box and callout.
+const PRACTICE_PANEL_TOP: u16 = 11;
+const HINT_GOLD: Color = Color::Rgb(227, 159, 2);
+
+/// A practice drill: the game as usual, with the goal and the session's
+/// numbers where the live stats go, and the solution outlined when asked.
+pub fn render_practice(
+    frame: &mut Frame,
+    state: &GameState,
+    ctx: RenderContext,
+    view: PracticeView,
+) -> GameRects {
+    let area = frame.area();
+    render_game_at(frame, area, state, ctx);
+    let rects = game_rects(area);
+    let (left, ..) = playfield_layout(area);
+    let panel = Rect {
+        y: left.y + PRACTICE_PANEL_TOP.min(left.height),
+        height: left.height.saturating_sub(PRACTICE_PANEL_TOP),
+        ..left
+    };
+    frame.render_widget(Clear, panel);
+    let dim = Style::default().fg(Color::Rgb(120, 120, 132));
+    let bold = Style::default()
+        .fg(Color::White)
+        .add_modifier(Modifier::BOLD);
+    let accent = Style::default()
+        .fg(rgb(ACCENT_PRACTICE))
+        .add_modifier(Modifier::BOLD);
+    let coloured = |colour: Color| Style::default().fg(colour).add_modifier(Modifier::BOLD);
+    let (first, second) = match view.result {
+        Some(true) => (
+            Span::styled("✓ SOLVED", coloured(Color::Rgb(89, 177, 1))),
+            Span::styled("next one coming", dim),
+        ),
+        Some(false) => (
+            Span::styled("✗ MISSED", coloured(Color::Rgb(215, 15, 55))),
+            Span::styled("same one again", dim),
+        ),
+        None if view.hold_first => (
+            Span::styled("hold first", coloured(HINT_GOLD)),
+            Span::styled("the other piece", dim),
+        ),
+        None if view.hint.is_some() => (
+            Span::styled("it goes where", coloured(HINT_GOLD)),
+            Span::styled("the outline is", dim),
+        ),
+        None => (
+            Span::styled(view.note[0].to_string(), dim),
+            Span::styled(view.note[1].to_string(), dim),
+        ),
+    };
+    let row = |label: &'static str, value: String| {
+        Line::from(vec![
+            Span::styled(format!("{label:<8}"), dim),
+            Span::styled(value, bold),
+        ])
+    };
+    let lines = vec![
+        Line::from(Span::styled("GOAL", dim)),
+        Line::from(Span::styled(view.goal.to_string(), accent)),
+        Line::from(first),
+        Line::from(second),
+        Line::default(),
+        Line::from(vec![
+            Span::styled(format!("{:<8}", ctx.time_label), dim),
+            Span::styled(format_time_jstris(ctx.time_ms), accent),
+        ]),
+        row("Solved", view.solved.to_string()),
+        row("Streak", view.streak.to_string()),
+        row("Best", view.best.to_string()),
+        row("Misses", view.misses.to_string()),
+    ];
+    frame.render_widget(Paragraph::new(lines), panel);
+
+    // The outline: empty cells the piece should end on.
+    if let Some(cells) = view.hint {
+        let active = state.active.blocks();
+        let buf = frame.buffer_mut();
+        for (x, y) in cells {
+            let visible = (0..BOARD_WIDTH as i32).contains(&x)
+                && (VISIBLE_START_Y as i32..(VISIBLE_START_Y + VISIBLE_HEIGHT) as i32).contains(&y);
+            if !visible
+                || state.board.get(x, y).is_some()
+                || (!ctx.hide_active && block_at(active, x, y).is_some())
+            {
+                continue;
+            }
+            let (sx, sy) = (
+                rects.board.x + x as u16 * 2,
+                rects.board.y + (y as usize - VISIBLE_START_Y) as u16,
+            );
+            for sx in [sx, sx + 1] {
+                if sx < rects.board.right()
+                    && sy < rects.board.bottom()
+                    && let Some(cell) = buf.cell_mut((sx, sy))
+                {
+                    cell.set_symbol("▒");
+                    cell.set_style(Style::default().fg(HINT_GOLD));
+                }
+            }
+        }
+    }
+    rects
 }
 
 pub fn render_game_over(

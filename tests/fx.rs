@@ -314,6 +314,8 @@ fn clear_with_combo(state: &mut GameState, seq: u32, cleared: usize, combo: u32,
         drop_rows: 10,
         cleared_rows: (0..cleared).map(|i| BOTTOM as usize - i).collect(),
         garbage_rows: 0,
+        spin: tetris_io::domain::state::Spin::None,
+        perfect_clear: false,
     });
 }
 
@@ -701,7 +703,7 @@ fn a_screen_change_dissolves_from_the_old_frame_to_the_new_one() {
 
 fn menu(size: (u16, u16), selected: usize, anim: MenuAnim) -> (Vec<String>, Buffer, Rect) {
     let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).expect("terminal");
-    let items = menu_items(150, 40, 10);
+    let items = menu_items(150, 40, 10, tetris_io::application::practice::Pack::Kicks);
     let mut slab = Rect::default();
     terminal
         .draw(|f| slab = render_menu(f, &items, selected, anim))
@@ -717,11 +719,12 @@ fn menu(size: (u16, u16), selected: usize, anim: MenuAnim) -> (Vec<String>, Buff
     (lines, buf, slab)
 }
 
-const TITLES: [&str; 9] = [
+const TITLES: [&str; 10] = [
     "ENDLESS",
     "BLITZ",
     "40 LINES",
     "CHEESE RACE",
+    "PRACTICE",
     "HOST ROOM",
     "JOIN ROOM",
     "HIGH SCORES",
@@ -753,7 +756,7 @@ fn the_menu_at_rest_lists_every_entry_and_opens_the_selected_one() {
             "key hints in the footer"
         );
         // Every other entry is one row, pushed in by four columns.
-        let other = TITLES[(selected + 1) % 9];
+        let other = TITLES[(selected + 1) % TITLES.len()];
         let line = lines.iter().find(|l| l.contains(other)).expect("row");
         let column = line[..line.find(other).expect("title")].chars().count() as u16;
         assert_eq!(column, slab.x + 4 + 8, "{line}");
@@ -762,6 +765,19 @@ fn the_menu_at_rest_lists_every_entry_and_opens_the_selected_one() {
     assert!(
         lines[usize::from(slab.y + 2)].contains("◂ 2:30 ▸"),
         "adjustable value with arrows"
+    );
+    // Practice names its pack in words: the arrows change it, nothing is typed.
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("PRACTICE") && l.trim_end().ends_with("Kicks")),
+        "the pack shows on the closed entry"
+    );
+    let (practice, _, slab) = menu((80, 24), 4, MenuAnim::still(4));
+    let how = &practice[usize::from(slab.y + 2)];
+    assert!(
+        how.contains("◂ Kicks ▸   ⏎ play") && !how.contains("type a number"),
+        "{how}"
     );
     assert!(
         lines

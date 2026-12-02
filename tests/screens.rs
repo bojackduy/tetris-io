@@ -736,3 +736,140 @@ fn game_screens_and_overlays_fit_any_terminal() {
         "{text}"
     );
 }
+
+#[test]
+fn practice_shows_the_goal_the_session_and_the_outlined_answer() {
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+    use tetris_io::adapters::render::{PracticeView, RenderContext, render_practice};
+    use tetris_io::application::practice::{Pack, generate};
+    use tetris_io::domain::board::VISIBLE_START_Y;
+    use tetris_io::domain::piece::PieceType;
+
+    // A drill whose slot is ready: one T, and the place it ends up.
+    let drill = (0..)
+        .map(|seed| generate(Pack::TSpinDouble, &mut StdRng::seed_from_u64(seed)))
+        .find(|drill| drill.pieces == [PieceType::T])
+        .expect("a ready slot");
+    let state = drill.state();
+    let ctx = RenderContext {
+        time_ms: 3_210,
+        time_label: "Time",
+        enhanced_input: true,
+        ghost: true,
+        grid_style: 1,
+        key_presses: 0,
+        lock_delay_ms: 500,
+        mode_label: "PRACTICE",
+        lines_target: None,
+        hide_active: false,
+        restart_key: crossterm::event::KeyCode::Char('r'),
+    };
+    let goal = drill.goal.label();
+    let view = PracticeView {
+        goal: &goal,
+        note: drill.note,
+        result: None,
+        hold_first: false,
+        hint: None,
+        solved: 12,
+        streak: 5,
+        best: 9,
+        misses: 3,
+    };
+    let (lines, _) = draw((80, 24), |f| {
+        render_practice(f, &state, ctx, view);
+    });
+    let text = lines.join("\n");
+    for want in [
+        "GOAL",
+        "T-Spin Double",
+        "the slot is ready:",
+        "spin the T in",
+        "Solved  12",
+        "Streak  5",
+        "Best    9",
+        "Misses  3",
+        "0:03.21",
+        "PRACTICE",
+        "R: Retry  Tab: Skip",
+    ] {
+        assert!(text.contains(want), "{want} missing:\n{text}");
+    }
+    assert!(
+        !text.contains("PPS") && !text.contains("Finesse"),
+        "the live stats make way for the session's numbers"
+    );
+    assert!(!text.contains('▒'), "no outline until it is asked for");
+
+    // The outline: the four cells of the answer, and nothing else.
+    let cells = drill.solution[0].blocks();
+    let (lines, buf) = draw((80, 24), |f| {
+        let rects = render_practice(
+            f,
+            &state,
+            ctx,
+            PracticeView {
+                hint: Some(cells),
+                ..view
+            },
+        );
+        for (x, y) in cells {
+            let at = (
+                rects.board.x + x as u16 * 2,
+                rects.board.y + (y as usize - VISIBLE_START_Y) as u16,
+            );
+            assert_eq!(f.buffer_mut()[at].symbol(), "▒", "cell {x},{y}");
+        }
+    });
+    let outlined = buf.content().iter().filter(|c| c.symbol() == "▒").count();
+    assert_eq!(outlined, 8, "four cells, two columns each");
+    let text = lines.join("\n");
+    assert!(text.contains("it goes where") && text.contains("the outline is"));
+
+    // A result, or the advice to hold, takes the place of the note.
+    for (changed, words) in [
+        (
+            PracticeView {
+                result: Some(true),
+                ..view
+            },
+            ["✓ SOLVED", "next one coming"],
+        ),
+        (
+            PracticeView {
+                result: Some(false),
+                ..view
+            },
+            ["✗ MISSED", "same one again"],
+        ),
+        (
+            PracticeView {
+                hold_first: true,
+                ..view
+            },
+            ["hold first", "the other piece"],
+        ),
+    ] {
+        let (lines, _) = draw((80, 24), |f| {
+            render_practice(f, &state, ctx, changed);
+        });
+        let text = lines.join("\n");
+        assert!(text.contains(words[0]) && text.contains(words[1]), "{text}");
+        assert!(!text.contains("the slot is ready:"));
+    }
+    // No size makes it panic.
+    for size in [(1, 1), (8, 4), (30, 10), (46, 22), (80, 24), (160, 50)] {
+        draw(size, |f| {
+            render_practice(
+                f,
+                &state,
+                ctx,
+                PracticeView {
+                    hint: Some(cells),
+                    ..view
+                },
+            );
+        });
+    }
+}

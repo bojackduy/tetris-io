@@ -37,6 +37,8 @@ pub enum SoundCue {
     Combo(u32),
     PerfectClear,
     GameOver,
+    /// A practice drill was missed.
+    Miss,
 }
 
 /// Retains the output device and predecoded samples for the game's lifetime.
@@ -333,6 +335,7 @@ struct SoundBank {
     clears: [SamplesBuffer; 4],
     combos: [SamplesBuffer; COMBO_STEPS],
     perfect_clear: SamplesBuffer,
+    miss: SamplesBuffer,
     game_over: SamplesBuffer,
 }
 
@@ -363,6 +366,7 @@ impl SoundBank {
             clears: std::array::from_fn(|index| combos[index.min(COMBO_STEPS - 1)].clone()),
             combos,
             perfect_clear: chime(&[523.25, 659.25, 783.99, 1046.5], 0.08, 0.34),
+            miss: chime(&[392.0, 311.13], 0.09, 0.22),
             game_over: decode(TOP_OUT, 0.45)
                 .unwrap_or_else(|| chime(&[392.0, 293.66, 196.0], 0.12, 0.30)),
         }
@@ -386,6 +390,7 @@ impl SoundBank {
             }
             SoundCue::PerfectClear => &self.perfect_clear,
             SoundCue::GameOver => &self.game_over,
+            SoundCue::Miss => &self.miss,
         };
         // SamplesBuffer clones share their immutable PCM allocation.
         Some(sound.clone().amplify(f32::from(volume.min(100)) / 100.0))
@@ -609,6 +614,7 @@ mod tests {
             SoundCue::Lock,
             SoundCue::PerfectClear,
             SoundCue::GameOver,
+            SoundCue::Miss,
         ];
         cues.extend((1..=4).map(SoundCue::Clear));
         cues.extend((1..=COMBO_STEPS as u32).map(SoundCue::Combo));
@@ -762,6 +768,7 @@ mod tests {
             SoundCue::Rotate,
             SoundCue::Hold,
             SoundCue::PerfectClear,
+            SoundCue::Miss,
         ] {
             let samples: Vec<_> = sounds.source(cue, 100).unwrap().collect();
             assert_eq!(samples.first(), Some(&0.0));

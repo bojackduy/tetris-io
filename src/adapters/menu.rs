@@ -9,9 +9,9 @@ use ratatui::style::{Color, Modifier};
 use ratatui::widgets::Clear;
 
 use crate::adapters::fx::{
-    ACCENT_BLITZ, ACCENT_CHEESE, ACCENT_ENDLESS, ACCENT_HOST, ACCENT_JOIN, ACCENT_QUIT,
-    ACCENT_SCORES, ACCENT_SETTINGS, ACCENT_SPRINT, BIG_TEXT_ROWS, FxLevel, Rgb, WHITE, big_text,
-    big_text_width, ease_out, mix, noise, piece_rgb, put, put_behind, rgb,
+    ACCENT_BLITZ, ACCENT_CHEESE, ACCENT_ENDLESS, ACCENT_HOST, ACCENT_JOIN, ACCENT_PRACTICE,
+    ACCENT_QUIT, ACCENT_SCORES, ACCENT_SETTINGS, ACCENT_SPRINT, BIG_TEXT_ROWS, FxLevel, Rgb, WHITE,
+    big_text, big_text_width, ease_out, mix, noise, piece_rgb, put, put_behind, rgb,
 };
 use crate::domain::piece::{Piece, PieceType};
 
@@ -23,7 +23,7 @@ struct Slab {
     group: usize,
 }
 
-const SLABS: [Slab; 9] = [
+const SLABS: [Slab; 10] = [
     Slab {
         code: "END",
         title: "ENDLESS",
@@ -50,6 +50,13 @@ const SLABS: [Slab; 9] = [
         title: "CHEESE RACE",
         blurb: "dig through the garbage",
         color: ACCENT_CHEESE,
+        group: 0,
+    },
+    Slab {
+        code: "PRAC",
+        title: "PRACTICE",
+        blurb: "drills that only the right technique solves",
+        color: ACCENT_PRACTICE,
         group: 0,
     },
     Slab {
@@ -141,6 +148,10 @@ impl MenuAnim {
 
 /// Splits "Blitz     2:00" into the label and its adjustable value.
 fn item_value(item: &str) -> Option<&str> {
+    // Practice names its pack, in words.
+    if let Some(pack) = item.strip_prefix("Practice") {
+        return Some(pack.trim()).filter(|pack| !pack.is_empty());
+    }
     let last = item.split_whitespace().last()?;
     // A trailing `_` marks a value that is being typed.
     let digits = last.strip_suffix('_').unwrap_or(last);
@@ -465,6 +476,7 @@ fn draw_slab(
     let hint = match value {
         Some(value) => match value.strip_suffix('_') {
             Some(typed) => format!("▸ {typed}▌   ⏎ set  Esc cancel"),
+            None if value.chars().any(char::is_alphabetic) => format!("◂ {value} ▸   ⏎ play"),
             None => format!("◂ {value} ▸   ⏎ play   or type a number"),
         },
         None => "⏎ select".to_string(),

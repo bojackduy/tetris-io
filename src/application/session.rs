@@ -4,6 +4,7 @@ use crate::domain::state::GameState;
 use crate::domain::timing::{GO_AT_MS, READY_GO_MS};
 
 use super::flow::GameMode;
+use super::practice::PracticeRun;
 
 #[derive(Debug)]
 pub struct GameSessionState {
@@ -16,6 +17,8 @@ pub struct GameSessionState {
     pub game_over_time: Option<u64>,
     pub game_over_ms: Option<u64>,
     pub time_up: bool,
+    /// The drills being worked through, in Practice.
+    pub practice: Option<PracticeRun>,
 }
 
 #[derive(Debug)]
@@ -62,8 +65,15 @@ impl GameSessionState {
         if let GameMode::Cheese { target } = mode {
             state.seed_cheese(target, seed);
         }
+        let mut practice = None;
+        if let GameMode::Practice { pack } = mode {
+            let (run, first) = PracticeRun::new(pack, seed);
+            state = first;
+            practice = Some(run);
+        }
         Self {
             mode,
+            practice,
             state,
             start_time: now,
             last_frame: now,

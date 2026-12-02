@@ -22,6 +22,7 @@ pub const ACCENT_ENDLESS: Rgb = (200, 110, 225);
 pub const ACCENT_BLITZ: Rgb = (240, 185, 45);
 pub const ACCENT_SPRINT: Rgb = (60, 175, 240);
 pub const ACCENT_CHEESE: Rgb = (245, 135, 45);
+pub const ACCENT_PRACTICE: Rgb = (60, 205, 170);
 pub const ACCENT_HOST: Rgb = (245, 95, 150);
 pub const ACCENT_JOIN: Rgb = (240, 85, 100);
 pub const ACCENT_SCORES: Rgb = (115, 205, 85);
@@ -565,6 +566,10 @@ impl GameFx {
     pub fn observe(&mut self, state: &GameState, now: Instant) {
         self.sparks
             .retain(|s| now.duration_since(s.born).as_secs_f64() < s.life);
+        if state.last_lock.is_none() {
+            // A fresh field (a new drill): its first placement is new again.
+            self.seen_lock = None;
+        }
         if let Some(record) = &state.last_lock
             && self.seen_lock != Some(record.seq)
         {

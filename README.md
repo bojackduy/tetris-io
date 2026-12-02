@@ -31,6 +31,7 @@ Binaries for macOS, Linux and Windows are on the
 | | |
 | --- | --- |
 | **Solo** | Endless, Blitz, 40 Lines, Cheese Race |
+| **Practice** | Drills for T-spin doubles and triples, kicks, perfect clears and 4-wide combos. Generated, so they do not repeat, and each is solved only by its technique |
 | **Multiplayer** | Rooms for 2 to 12 players on your network or through a tunnel URL, with Jstris's garbage rules, chat, and watching |
 | **Bots** | Press `B` in a room you host to add a computer player, at one of four speeds |
 | **Handling** | Jstris's DAS 133 ms and ARR 10 ms, measured against the real site; every game key can be rebound |
@@ -41,6 +42,10 @@ Binaries for macOS, Linux and Windows are on the
 | A room with two bots | The menu |
 | --- | --- |
 | ![Naming yourself, adding two bots in the lobby and starting a round](docs/media/bots.gif) | ![Walking through the menu and opening Settings](docs/media/menu.gif) |
+
+| Practice |
+| --- |
+| ![Missing a T-spin double twice, getting the answer outlined, then spinning it in](docs/media/practice.gif) |
 
 ## Keys
 
@@ -57,12 +62,14 @@ Binaries for macOS, Linux and Windows are on the
 
 Game keys are changed in Settings. In a room: `T` chats (`Enter` too during a round) and
 `S` switches between playing and watching. The host also has `B` to add a bot, `←` `→`
-for its speed, `X` to remove the last one and `Enter` to start the round.
+for its speed, `X` to remove the last one and `Enter` to start the round. In Practice:
+`R` retries the drill and `Tab` skips it.
 
 ## More
 
 | | |
 | --- | --- |
+| [docs/PRACTICE.md](docs/PRACTICE.md) | The drills: what each pack trains and how they are made |
 | [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) | Hosting, joining over the internet, bots, and the wire protocol |
 | [docs/EFFECTS.md](docs/EFFECTS.md) | Every effect and screen, with recordings |
 | [docs/JSTRIS_PARITY.md](docs/JSTRIS_PARITY.md) | How closely it follows Jstris, with the measurements |

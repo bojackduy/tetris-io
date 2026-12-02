@@ -6,6 +6,7 @@ use crate::domain::rules::{RulesConfig, step};
 use crate::domain::state::GameState;
 use crate::domain::timing::clamp_dt_ms;
 
+use super::practice::Phase;
 use super::session::GameSessionState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,18 @@ pub fn advance_single_player(
 ) -> SinglePlayerStep {
     if session.apply_mode_end_if_reached(now).is_some() {
         return SinglePlayerStep::Ended;
+    }
+
+    // Practice never ends: a drill is solved or missed, and another follows.
+    let now_ms = session.elapsed_ms(now);
+    if let Some(run) = session.practice.as_mut() {
+        // While a result is up, or in the frame a drill is dealt, nothing moves.
+        if run.advance(&mut session.state, now_ms) || run.phase != Phase::Playing {
+            return SinglePlayerStep::Continue { events: Vec::new() };
+        }
+        let events = step(&mut session.state, cfg, dt_ms, commands, soft_drop_active);
+        run.observe(&session.state, now_ms);
+        return SinglePlayerStep::Continue { events };
     }
 
     let events = step(&mut session.state, cfg, dt_ms, commands, soft_drop_active);

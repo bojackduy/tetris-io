@@ -10,8 +10,9 @@ use crate::adapters::menu::{MenuAnim, flash_slab, render_menu};
 use crate::adapters::net::parse_endpoint;
 use crate::adapters::net::wire::{NAME_MAX_CHARS, clean_name};
 use crate::adapters::render::{
-    ChatRow, OpponentSlot, RenderContext, ResultsView, VersusView, render_chat_row, render_game,
-    render_game_over, render_pause, render_results_overlay, render_versus, render_watch,
+    ChatRow, OpponentSlot, PracticeView, RenderContext, ResultsView, VersusView, render_chat_row,
+    render_game, render_game_over, render_pause, render_practice, render_results_overlay,
+    render_versus, render_watch,
 };
 use crate::adapters::screens::{
     LobbyPlayer, LobbyView, SaveView, ScoreRow, ScreenAnim, SettingRow, render_high_scores,
@@ -47,6 +48,7 @@ use crate::application::flow::{
 };
 use crate::application::gameplay::{SinglePlayerStep, advance_single_player, frame_dt_ms};
 use crate::application::model::AppState;
+use crate::application::practice::{Hint, Phase};
 use crate::application::reducer::{
     GameOverIntent, JoinInputIntent, MenuIntent, NameEntryIntent, NetOverIntent, PauseIntent,
     SettingsIntent, UiKey, reduce_game_over_input, reduce_join_input, reduce_menu_input,
@@ -67,7 +69,8 @@ impl GameSession {
         let seed = random_seed();
         let now = Instant::now();
         let mut session = GameSessionState::new(seed, mode);
-        if config.countdown {
+        // Practice drills come one after another: no READY / GO before each.
+        if config.countdown && !matches!(mode, GameMode::Practice { .. }) {
             session.arm_countdown(now);
         }
         Self {
@@ -331,6 +334,20 @@ pub fn run() -> io::Result<()> {
                         | Screen::NameEntry
                 )
             {
+                if app.session.practice.is_some() {
+                    // Practice keeps its session: the key retries the drill.
+                    app.session.resume(now);
+                    let now_ms = app.session.elapsed_ms(now);
+                    let GameSessionState {
+                        practice, state, ..
+                    } = &mut app.session.session;
+                    if let Some(run) = practice.as_mut() {
+                        run.retry(state, now_ms);
+                    }
+                    app.screen = Screen::Playing;
+                    commands.clear();
+                    continue;
+                }
                 let mode = app.session.mode;
                 app.session = GameSession::new(&app.config, mode);
                 app.pending_score = None;
@@ -372,6 +389,7 @@ pub fn run() -> io::Result<()> {
                 blitz_duration_secs,
                 forty_lines_target,
                 cheese_target,
+                practice_pack,
                 menu_number,
                 exit,
             } = state;
@@ -387,6 +405,24 @@ pub fn run() -> io::Result<()> {
                         session.pause(now);
                         session.input.clear_motion();
                         *screen = Screen::Paused { selected: 0 };
+                        continue;
+                    }
+                    // Practice: Tab (or Enter) leaves this drill for another,
+                    // unless a game key is bound to it.
+                    if let CrosstermEvent::Key(key) = ev
+                        && matches!(key.kind, KeyEventKind::Press)
+                        && matches!(key.code, KeyCode::Tab | KeyCode::Enter)
+                        && !config.key_bindings.uses(key.code)
+                        && session.practice.is_some()
+                    {
+                        let now_ms = session.elapsed_ms(now);
+                        let GameSessionState {
+                            practice, state, ..
+                        } = &mut session.session;
+                        if let Some(run) = practice.as_mut() {
+                            run.skip(state, now_ms);
+                        }
+                        commands.clear();
                         continue;
                     }
                     if observed_release {
@@ -456,6 +492,7 @@ pub fn run() -> io::Result<()> {
                             blitz_duration_secs,
                             forty_lines_target,
                             cheese_target,
+                            practice_pack,
                         );
                         match intent {
                             MenuIntent::None => {}
@@ -865,6 +902,7 @@ pub fn run() -> io::Result<()> {
             let before_active = app.session.state.active;
             let before_hold = app.session.state.hold;
             let before_pieces = app.session.state.pieces_placed;
+            let before_phase = app.session.practice.as_ref().map(|run| run.phase);
             if let Some(logger) = trace.as_mut()
                 && !commands.is_empty()
             {
@@ -905,6 +943,24 @@ pub fn run() -> io::Result<()> {
                         ));
                     }
                     play_events(&audio, &app.config, &events, &app.session.state);
+                    // Practice: a drill was just solved, missed or dealt.
+                    let phase = app.session.practice.as_ref().map(|run| run.phase);
+                    if phase != before_phase {
+                        dirty = true;
+                        let volume = app.config.sound_volume;
+                        match phase {
+                            Some(Phase::Solved { .. }) => {
+                                // A perfect clear has already rung this chime.
+                                if !app.session.state.last_clear_was_pc {
+                                    audio.play(SoundCue::PerfectClear, volume);
+                                }
+                            }
+                            Some(Phase::Missed { .. }) => {
+                                audio.play(SoundCue::Miss, volume);
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 SinglePlayerStep::Ended => {
                     dirty = true;
@@ -1094,6 +1150,7 @@ pub fn run() -> io::Result<()> {
                         app.blitz_duration_secs,
                         app.forty_lines_target,
                         app.cheese_target,
+                        app.practice_pack,
                         selected,
                         app.menu_number.as_deref(),
                     );
@@ -1122,7 +1179,33 @@ pub fn run() -> io::Result<()> {
                     let ready = app.session.ready_go(now);
                     let mut ctx = single_render_ctx(&app, now);
                     ctx.hide_active = ready.is_some();
-                    let rects = render_game(f, &app.session.state, ctx);
+                    let rects = if let Some(run) = &app.session.practice {
+                        // While a result is up there is no piece to show.
+                        ctx.hide_active |= run.phase != Phase::Playing;
+                        let hint = run.hint(&app.session.state);
+                        let goal = run.drill.goal.label();
+                        let view = PracticeView {
+                            goal: &goal,
+                            note: run.drill.note,
+                            result: match run.phase {
+                                Phase::Playing => None,
+                                Phase::Solved { .. } => Some(true),
+                                Phase::Missed { .. } => Some(false),
+                            },
+                            hold_first: hint == Some(Hint::Hold),
+                            hint: match hint {
+                                Some(Hint::Place(cells)) => Some(cells),
+                                _ => None,
+                            },
+                            solved: run.solved,
+                            streak: run.streak,
+                            best: run.best_streak,
+                            misses: run.misses,
+                        };
+                        render_practice(f, &app.session.state, ctx, view)
+                    } else {
+                        render_game(f, &app.session.state, ctx)
+                    };
                     app.session
                         .fx
                         .draw(f.buffer_mut(), &rects, &app.session.state, now);
@@ -1182,6 +1265,7 @@ pub fn run() -> io::Result<()> {
                         app.blitz_duration_secs,
                         app.forty_lines_target,
                         app.cheese_target,
+                        app.practice_pack,
                     );
                     let selected = if host { MENU_HOST } else { MENU_JOIN };
                     render_menu(f, &items, selected, MenuAnim::still(selected));
@@ -1346,6 +1430,16 @@ fn single_render_ctx(app: &App, now: Instant) -> RenderContext {
             Some(target),
         ),
         GameMode::Cheese { .. } => (app.session.elapsed_ms(now), "Time", "CHEESE", None),
+        // The clock is the current drill's.
+        GameMode::Practice { .. } => (
+            app.session
+                .practice
+                .as_ref()
+                .map_or(0, |run| run.clock_ms(app.session.elapsed_ms(now))),
+            "Time",
+            "PRACTICE",
+            None,
+        ),
     };
     RenderContext {
         time_ms,
