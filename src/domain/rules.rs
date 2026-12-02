@@ -116,7 +116,7 @@ pub fn step(
                 false
             }
         };
-        if state.game_over {
+        if state.game_over || state.out_of_pieces {
             return events;
         }
         if reset_lock
@@ -211,7 +211,7 @@ pub fn step(
             } else {
                 lock_piece(state, &mut events);
             }
-            if state.game_over || remaining_ms == 0 {
+            if state.game_over || state.out_of_pieces || remaining_ms == 0 {
                 break;
             }
         } else if !state.grounded && time_until_fall == elapsed {

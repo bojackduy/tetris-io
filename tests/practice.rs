@@ -516,3 +516,35 @@ fn retrying_counts_as_a_miss_and_skipping_deals_another() {
     s.run.skip(&mut s.state, s.now_ms);
     assert_eq!(s.run.streak, 0);
 }
+
+#[test]
+fn locking_the_last_scripted_piece_by_lock_delay_or_cap_does_not_hang() {
+    // Reproducer: when the final piece of a scripted drill locks via lock delay
+    // with remaining frame time (dt_ms > lock_delay remaining), step() must
+    // stop immediately once out_of_pieces becomes true instead of looping.
+    let mut state = GameState::scripted(Board::new(), &[PieceType::T], None);
+    let instant_sd = RulesConfig {
+        soft_drop_factor: 0,
+        ..PLAIN
+    };
+    // Drop to floor without locking, then let lock delay expire with leftover dt.
+    step(&mut state, instant_sd, 10, &[Command::SoftDrop], true);
+    let events = step(&mut state, PLAIN, 600, &[], false);
+    assert!(state.out_of_pieces);
+    assert_eq!(
+        events.iter().filter(|e| matches!(e, Event::Locked)).count(),
+        1
+    );
+
+    // Same for the 20s piece force-lock cap when airborne.
+    let mut state2 = GameState::scripted(Board::new(), &[PieceType::T], None);
+    let events2 = step(&mut state2, PLAIN, 25_000, &[], false);
+    assert!(state2.out_of_pieces);
+    assert_eq!(
+        events2
+            .iter()
+            .filter(|e| matches!(e, Event::Locked))
+            .count(),
+        1
+    );
+}
