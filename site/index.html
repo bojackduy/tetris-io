@@ -554,8 +554,17 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
     rest();
     next.focus({ preventScroll: true });
     open(next.parentElement);
-    next.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
+    centre(next.parentElement);
   });
+  // The whole slab in the middle of the space above the footer bar; one taller
+  // than that space starts near the top, so its title is never cut off.
+  const bar = document.querySelector(".bar");
+  const centre = (slab) => {
+    const room = innerHeight - bar.offsetHeight;
+    const box = slab.getBoundingClientRect();
+    const to = box.height + 32 <= room ? (room - box.height) / 2 : 16;
+    window.scrollBy({ top: box.top - to, behavior: calm ? "auto" : "smooth" });
+  };
 
   // Sparks thrown from a point, like the combo counter's: * then + then ·, falling.
   const SPARK = ["#ffffff", "#ffd700", "#ff8c00", "#ff3c28"];
