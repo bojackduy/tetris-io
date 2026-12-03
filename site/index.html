@@ -508,6 +508,39 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
     summary.addEventListener("focus", () => say(summary));
   }
 
+  // With a mouse, resting on a slab opens it, as moving the selection does in
+  // the game. Only real pointer movement counts: a slab that scrolls or shifts
+  // under a still cursor stays as it is. Touch keeps tap to open.
+  const mouse = matchMedia("(hover: hover) and (pointer: fine)");
+  const REST_MS = 140;
+  let resting = 0;
+  const rest = () => { clearTimeout(resting); resting = 0; };
+  const open = (slab) => {
+    if (slab.open) return;
+    const summary = slab.querySelector("summary");
+    const before = summary.getBoundingClientRect().top;
+    for (const other of slabs) if (other !== slab) other.open = false;
+    slab.open = true;
+    // A slab above that closes would pull this one out from under the cursor.
+    window.scrollBy({ top: summary.getBoundingClientRect().top - before, behavior: "instant" });
+  };
+  slabs.forEach((slab, i) => {
+    const summary = summaries[i];
+    summary.addEventListener("pointermove", (event) => {
+      if (!mouse.matches || event.pointerType === "touch" || slab.open || resting) return;
+      resting = setTimeout(() => { resting = 0; open(slab); }, REST_MS);
+    });
+    summary.addEventListener("pointerleave", rest);
+    // A mouse click opens without closing: the slab under the cursor stays chosen.
+    // Enter and Space (click with detail 0) still toggle.
+    summary.addEventListener("click", (event) => {
+      if (!mouse.matches || event.detail === 0) return;
+      event.preventDefault();
+      rest();
+      open(slab);
+    });
+  });
+
   // Arrow keys walk the menu, as in the game.
   document.addEventListener("keydown", (event) => {
     const step = { ArrowDown: 1, ArrowUp: -1, j: 1, k: -1 }[event.key];
