@@ -954,8 +954,8 @@ pub struct PracticeRun {
     pub misses: u32,
     /// Milestones completed in this attempt (for [`Goal::Chain`]).
     pub progress: usize,
-    /// Player pressed `H` to reveal the outline on this drill.
-    pub hint_forced: bool,
+    /// Manual hint override from pressing `H`; `None` falls back to auto-hint after misses.
+    hint_override: Option<bool>,
     /// Hint was turned on at any point during this drill (keeps streaks honest).
     used_hint: bool,
     /// Reason for the last finesse miss, if any.
@@ -985,7 +985,7 @@ impl PracticeRun {
                 best_streak: 0,
                 misses: 0,
                 progress: 0,
-                hint_forced: false,
+                hint_override: None,
                 used_hint: false,
                 finesse_fault: false,
                 followed: Some(0),
@@ -1004,10 +1004,17 @@ impl PracticeRun {
         until.saturating_sub(self.drill_started_ms)
     }
 
+    /// Whether the step-by-step outline is currently enabled (ignoring Finesse's target).
+    fn hint_visible(&self) -> bool {
+        self.hint_override
+            .unwrap_or(self.misses_here >= MISSES_BEFORE_HINT)
+    }
+
     /// Toggles the step-by-step outline for the current drill.
     pub fn toggle_hint(&mut self) {
-        self.hint_forced = !self.hint_forced;
-        if self.hint_forced {
+        let next = !self.hint_visible();
+        self.hint_override = Some(next);
+        if next {
             self.used_hint = true;
         }
     }
@@ -1097,9 +1104,7 @@ impl PracticeRun {
         if self.phase != Phase::Playing {
             return None;
         }
-        let show = self.drill.goal == Goal::Finesse
-            || self.misses_here >= MISSES_BEFORE_HINT
-            || self.hint_forced;
+        let show = self.drill.goal == Goal::Finesse || self.hint_visible();
         if !show {
             return None;
         }
@@ -1130,7 +1135,7 @@ impl PracticeRun {
         self.drill = generate(self.pack, &mut self.rng);
         self.drill_started_ms = now_ms;
         self.misses_here = 0;
-        self.hint_forced = false;
+        self.hint_override = None;
         self.used_hint = false;
         self.again(state);
     }

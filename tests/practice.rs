@@ -489,6 +489,25 @@ fn the_solution_shows_after_two_misses_and_follows_the_player() {
 }
 
 #[test]
+fn hint_can_be_toggled_off_after_auto_appearing_on_misses() {
+    let mut s = Session::new(Pack::TSpinDouble, 5);
+    assert_eq!(s.run.hint(&s.state), None);
+    for _ in 0..MISSES_BEFORE_HINT {
+        s.miss();
+        assert!(s.wait(MISSED_PAUSE_MS));
+    }
+    assert!(s.run.hint(&s.state).is_some(), "auto-shown after misses");
+    // Pressing H must turn it off even after reaching the miss threshold.
+    s.run.toggle_hint();
+    assert_eq!(s.run.hint(&s.state), None, "H turns auto-hint off");
+    // Missing again or retrying keeps it off until the player toggles it back on.
+    s.run.retry(&mut s.state, s.now_ms);
+    assert_eq!(s.run.hint(&s.state), None, "stays off across retries");
+    s.run.toggle_hint();
+    assert!(s.run.hint(&s.state).is_some(), "H turns it back on");
+}
+
+#[test]
 fn retrying_counts_as_a_miss_and_skipping_deals_another() {
     let mut s = Session::new(Pack::PerfectClear, 9);
     let board = format!("{:?}", s.run.drill.board.cells());
