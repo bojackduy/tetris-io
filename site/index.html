@@ -541,16 +541,19 @@ details.slab[open] .val { color: color-mix(in srgb, var(--c) 55%, #fff); font-we
     });
   });
 
-  // Arrow keys walk the menu, as in the game.
+  // Arrow keys walk the menu and open the slab they land on, as in the game.
   document.addEventListener("keydown", (event) => {
     const step = { ArrowDown: 1, ArrowUp: -1, j: 1, k: -1 }[event.key];
     if (!step || event.metaKey || event.ctrlKey || event.altKey) return;
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
-    const at = summaries.indexOf(document.activeElement);
-    const from = at >= 0 ? at : slabs.findIndex((slab) => slab.open) - (step > 0 ? 0 : 0);
-    const next = summaries[(Math.max(from, 0) + (at >= 0 ? step : 0) + summaries.length) % summaries.length];
+    // From the open slab (the mouse may have opened it), else the focused one.
+    const opened = slabs.findIndex((slab) => slab.open);
+    const from = opened >= 0 ? opened : Math.max(summaries.indexOf(document.activeElement), 0);
+    const next = summaries[(from + step + summaries.length) % summaries.length];
     event.preventDefault();
+    rest();
     next.focus({ preventScroll: true });
+    open(next.parentElement);
     next.scrollIntoView({ block: "nearest", behavior: calm ? "auto" : "smooth" });
   });
 
